@@ -487,6 +487,20 @@ def get_baseline_affects_versions(affects_versions, fix_versions):
     the first quarterly line), every 7.4.13 update before the fix is assumed to
     be affected.
 
+    When the affects versions name no 7.4.13 update but do name quarterly
+    lines, those lines narrow this down:
+
+    - If the only quarterly line is a non-LTS line, or the only quarterly lines
+      are a non-LTS line and the LTS (Q1) line right after it (such as
+      LPE-18532, with DXP 2025.Q4 and DXP 2026.Q1 and a fix in 7.4.13-u149),
+      the issue is assumed to have been introduced in the non-LTS line, so the
+      first affected update is its baseline (7.4.13-u143).
+    - Otherwise, an LTS line older than the oldest named line that is not named
+      itself is still patched, so it would have been named if it were affected.
+      The first affected update is then the baseline of the line after the
+      newest such LTS line. Non-LTS lines that are not named say nothing, since
+      they may simply no longer be patched.
+
     A line that has a fix version of its own is still decided by that fix.
     """
     affected_levels = {
@@ -495,7 +509,31 @@ def get_baseline_affects_versions(affects_versions, fix_versions):
     fixed_levels = [get_standard_ulevel(fv) for fv in fix_versions if parse_product_line(fv) == '7.4']
     first_fixed = min(fixed_levels) if fixed_levels else None
 
-    if first_fixed is not None and affected_levels <= {min(QUARTERLY_RELEASES.values())}:
+    quarterly_lines = sorted(QUARTERLY_RELEASES, key=QUARTERLY_RELEASES.get)
+
+    named_lines = sorted(
+        {line.lower() for line in (parse_product_line(name) for name in affects_versions) if line and line.lower() in QUARTERLY_RELEASES},
+        key=quarterly_lines.index)
+
+    def is_lts(line):
+        return line.endswith('.q1')
+
+    if first_fixed is not None and not affected_levels and named_lines:
+        oldest_index = quarterly_lines.index(named_lines[0])
+
+        skipped_lts_indices = [
+            line_index for line_index, line in enumerate(quarterly_lines[:oldest_index])
+            if is_lts(line) and line not in named_lines]
+
+        if not is_lts(named_lines[0]) and (
+                len(named_lines) == 1 or
+                (len(named_lines) == 2 and is_lts(named_lines[1]) and quarterly_lines.index(named_lines[1]) == oldest_index + 1)):
+            first_affected = QUARTERLY_RELEASES[named_lines[0]]
+        elif skipped_lts_indices:
+            first_affected = QUARTERLY_RELEASES[quarterly_lines[max(skipped_lts_indices) + 1]]
+        else:
+            first_affected = 0
+    elif first_fixed is not None and affected_levels <= {min(QUARTERLY_RELEASES.values())}:
         first_affected = 0
     elif affected_levels:
         first_affected = min(affected_levels)

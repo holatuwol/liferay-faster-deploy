@@ -81,12 +81,13 @@ for file in next/*; do
 	fi
 done
 
-if [ -f next/lsv_checker.json ]; then
+if [ -f next/lsv_checker.json.base64 ]; then
 	INTERNAL_MODIFIED=$(date -u -r lsv_checker.json +"%Y-%m-%dT%H:%M:%SZ")
 
-	sed -i "s@<time .*</time>@<time datetime=\"${INTERNAL_MODIFIED}\">${INTERNAL_MODIFIED}</time>@" lsv_checker.html
 	cp -f lsv_checker.html next/lsv_checker.html
-	sed -i "s@<time .*</time>@<time datetime=\"\"></time>@" lsv_checker.html
+	sed -i "s@<time .*</time>@<time datetime=\"${INTERNAL_MODIFIED}\">${INTERNAL_MODIFIED}</time>@" next/lsv_checker.html
+else
+	rm next/lsv_checker.html
 fi
 
 source ../bin/activate
@@ -96,9 +97,19 @@ if [ "lsv_checker.html" == "${1}" ]; then
 
 	sed -i "s@<time .*</time>@<time datetime=\"${PUBLIC_MODIFIED}\">${PUBLIC_MODIFIED}</time>@" lsv_checker_public.html
 
+	# Replace each ?t=0 with a hash of the file it loads, so that browsers only
+	# fetch the files whose content changed since the last upload
+
+	for dependency in $(grep -oE "[A-Za-z0-9_.-]+\?t=0" lsv_checker_public.html | sed 's/?t=0$//' | sort -u); do
+		if [ -f "${dependency}" ]; then
+			sed -i "s@${dependency}?t=0@${dependency}?t=$(md5sum ${dependency} | head -c 32)@g" lsv_checker_public.html
+		fi
+	done
+
 	for file in lsv_checker.css lsv_checker.js lsv_checker_public.json lsv_checker_public.html; do
 		S3_BUCKET=mdang.grow ./s3upload ${file}
 	done
 
 	sed -i "s@<time .*</time>@<time datetime=\"\"></time>@" lsv_checker_public.html
+	sed -i -E "s@\?t=[0-9a-f]+@?t=0@g" lsv_checker_public.html
 fi

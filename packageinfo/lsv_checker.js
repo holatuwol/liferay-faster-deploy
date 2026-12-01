@@ -1431,6 +1431,7 @@ function checkLsvInfo() {
 	var baseKeys = (versionIndices.length > 0) ? allKeys.filter(isAffectingAny) : allKeys;
 
 	var issueKeys;
+	var isSearching = false;
 	var notFound = filter.unrecognized.slice();
 	var notAffectingPhrases = [];
 
@@ -1438,6 +1439,8 @@ function checkLsvInfo() {
 		issueKeys = baseKeys;
 	}
 	else {
+		isSearching = true;
+
 		var selectedKeys = new Set();
 
 		filter.identifiers.forEach(function(identifier) {
@@ -1474,11 +1477,29 @@ function checkLsvInfo() {
 	// An unpublished vulnerability that the hotfix tickets match is listed even
 	// when unpublished vulnerabilities are hidden, since the hotfix addresses it
 
+	// Remember the vulnerabilities that the identifier or title filter matches
+	// but that are hidden only because they are unpublished, since people
+	// searching for a specific vulnerability often miss the Hide unpublished
+	// checkbox and would otherwise think that it is not listed at all
+
+	var hiddenUnpublishedKeys = [];
+
 	issueKeys = issueKeys.filter(function(issueKey) {
 		var issue = lsvData.issues[issueKey];
 
-		return isMatchingAttributes(issue) &&
-			!(hideUnpublished && hideUnpublished.checked && issue.unpublished && !issue.hotfixMatched);
+		if (!isMatchingAttributes(issue)) {
+			return false;
+		}
+
+		if (hideUnpublished && hideUnpublished.checked && issue.unpublished && !issue.hotfixMatched) {
+			if (isSearching) {
+				hiddenUnpublishedKeys.push(issueKey);
+			}
+
+			return false;
+		}
+
+		return true;
 	});
 
 	var comparator = getColumnComparator(sortColumn, versionIndices);
@@ -1549,8 +1570,32 @@ function checkLsvInfo() {
 		messages.push('No published security vulnerabilities that affect the checked releases were found for: ' + notAffectingPhrases.join(', '));
 	}
 
-	notFoundElement.className = (messages.length > 0) ? 'alert alert-warning' : '';
-	notFoundElement.innerHTML = messages.map(function(message) { return '<div>' + escapeHtml(message) + '</div>'; }).join('');
+	var messagesHtml = messages.map(function(message) { return '<div>' + escapeHtml(message) + '</div>'; });
+
+	if (hiddenUnpublishedKeys.length > 0) {
+		hiddenUnpublishedKeys.sort(compareIssues);
+
+		var isOne = (hiddenUnpublishedKeys.length == 1);
+
+		messagesHtml.push(
+			'<div>' + escapeHtml(
+				(isOne ? '1 unpublished vulnerability matches' : hiddenUnpublishedKeys.length + ' unpublished vulnerabilities match') +
+				' your search but ' + (isOne ? 'is' : 'are') + ' hidden: ' + hiddenUnpublishedKeys.slice(0, 10).join(', ') +
+				((hiddenUnpublishedKeys.length > 10) ? ', and ' + (hiddenUnpublishedKeys.length - 10) + ' more' : '') + '. ') +
+			'<a href="javascript:void(0)" class="lsv-show-unpublished">Uncheck Hide unpublished</a> to list ' + (isOne ? 'it' : 'them') + '.</div>');
+	}
+
+	notFoundElement.className = (messagesHtml.length > 0) ? 'alert alert-warning' : '';
+	notFoundElement.innerHTML = messagesHtml.join('');
+
+	var showUnpublishedLink = notFoundElement.querySelector('.lsv-show-unpublished');
+
+	if (showUnpublishedLink) {
+		showUnpublishedLink.onclick = function() {
+			hideUnpublished.checked = false;
+			checkLsvInfoWithHistory();
+		};
+	}
 
 	updateCounts(issueKeys, versionIndices);
 
