@@ -1,3 +1,4 @@
+var versionData = null;
 var versionInfoList = null;
 var modifyState = history.pushState ? history.pushState.bind(history) : null;
 
@@ -234,6 +235,8 @@ function addBOMs(selectValue, zip, script) {
 		versionIds.push(Math.floor(versionNumber / 1000) + '.' + Math.floor((versionNumber % 1000) / 100) + '.' + (versionNumber % 100));
 	}
 
+	selectVersions(versionData, [selectValue]);
+
 	var key ='version_' + selectValue;
 
 	var isAvailableVersion = function(repository, versionInfo) {
@@ -330,6 +333,8 @@ function checkVersionInfo() {
 
 		return tagName;
 	}
+
+	selectVersions(versionData, [select1.options[select1.selectedIndex].value, select2.options[select2.selectedIndex].value]);
 
 	var name1 = 'version_' + select1.options[select1.selectedIndex].value;
 	var tagName1 = getTagName(select1.options[select1.selectedIndex].value);
@@ -554,82 +559,71 @@ function checkVersionInfo() {
 
 checkVersionInfo = _.debounce(checkVersionInfo, 200);
 
-var request = new XMLHttpRequest();
-var requestURL = ((document.location.hostname == 'localhost') ? '' : 'https://s3-us-west-2.amazonaws.com/mdang.grow/') + 'dxpmodules.json';
-
 function hasRepository(versionInfo) {
 	return versionInfo['repository'] && versionInfo['repository'] != 'none';
 };
 
-request.onreadystatechange = function() {
-	if (this.readyState == 4 && this.status == 200) {
-		versionInfoList = JSON.parse(this.responseText).filter(hasRepository);
+loadVersionRuns('dxpmodules.json', function(data) {
+	versionData = data;
+	versionData.rows = versionData.rows.filter(hasRepository);
+	versionInfoList = versionData.rows;
 
-		var prefix = 'version_';
-
-		var addFixPack = function(select, x) {
-			for (var i = 0; i < select.options.length; i++) {
-				if (select.options[i].value == x) {
-					return select;
-				}
+	var addFixPack = function(select, x) {
+		for (var i = 0; i < select.options.length; i++) {
+			if (select.options[i].value == x) {
+				return select;
 			}
+		}
 
-			var option = document.createElement('option');
+		var option = document.createElement('option');
 
-			option.value = x;
-			option.innerHTML = getFixPackDisplayText(x);
-			select.appendChild(option);
+		option.value = x;
+		option.innerHTML = getFixPackDisplayText(x);
+		select.appendChild(option);
 
-			return select;
+		return select;
+	};
+
+	var fixPackIds = versionData.versionIds;
+
+	if (select0) {
+		fixPackIds.reduce(addFixPack, select0);
+	}
+
+	fixPackIds.reduce(addFixPack, select1);
+	fixPackIds.reduce(addFixPack, select2);
+
+	setIndex(select1, select1Value);
+	setIndex(select2, select2Value);
+
+	$(select1).trigger('chosen:updated');
+	$(select2).trigger('chosen:updated');
+
+	select1.onchange = checkVersionInfo;
+	select2.onchange = checkVersionInfo;
+	nameFilter.oninput = checkVersionInfo;
+	nameFilter.onpropertychange = checkVersionInfo;
+
+	if (changeFilter) {
+		changeFilter.onchange = checkVersionInfo;
+	}
+
+	if (includeFilter) {
+		includeFilter.onchange = checkVersionInfo;
+	}
+
+	if (sourceVersionFilter && targetVersionFilter) {
+		populateVersionFilterSelect(sourceVersionFilter, fixPackIds);
+		populateVersionFilterSelect(targetVersionFilter, fixPackIds);
+
+		sourceVersionFilter.onchange = function() {
+			applyVersionFilter(sourceVersionFilter, select1, fixPackIds, addFixPack, setIndex, checkVersionInfo);
 		};
 
-		var fixPackIds = Object.keys(versionInfoList[0])
-			.filter(x => x.indexOf(prefix) == 0)
-			.map(x => x.substring(prefix.length))
-			.sort(compareFixPackIds);
-
-		if (select0) {
-			fixPackIds.reduce(addFixPack, select0);
-		}
-
-		fixPackIds.reduce(addFixPack, select1);
-		fixPackIds.reduce(addFixPack, select2);
-
-		setIndex(select1, select1Value);
-		setIndex(select2, select2Value);
-
-		$(select1).trigger('chosen:updated');
-		$(select2).trigger('chosen:updated');
-
-		select1.onchange = checkVersionInfo;
-		select2.onchange = checkVersionInfo;
-		nameFilter.oninput = checkVersionInfo;
-		nameFilter.onpropertychange = checkVersionInfo;
-
-		if (changeFilter) {
-			changeFilter.onchange = checkVersionInfo;
-		}
-
-		if (includeFilter) {
-			includeFilter.onchange = checkVersionInfo;
-		}
-
-		if (sourceVersionFilter && targetVersionFilter) {
-			populateVersionFilterSelect(sourceVersionFilter, fixPackIds);
-			populateVersionFilterSelect(targetVersionFilter, fixPackIds);
-
-			sourceVersionFilter.onchange = function() {
-				applyVersionFilter(sourceVersionFilter, select1, fixPackIds, addFixPack, setIndex, checkVersionInfo);
-			};
-
-			targetVersionFilter.onchange = function() {
-				applyVersionFilter(targetVersionFilter, select2, fixPackIds, addFixPack, setIndex, checkVersionInfo);
-			};
-		}
-
-		checkVersionInfo();
+		targetVersionFilter.onchange = function() {
+			applyVersionFilter(targetVersionFilter, select2, fixPackIds, addFixPack, setIndex, checkVersionInfo);
+		};
 	}
-};
 
-request.open('GET', requestURL, true);
-request.send();
+	checkVersionInfo();
+});

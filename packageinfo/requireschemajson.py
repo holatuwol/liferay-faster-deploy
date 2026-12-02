@@ -74,6 +74,34 @@ def add_file(schemas, folder, application_name, file_name, suffix):
 
 	return schemas
 
+# Write the rows as version runs: each row keeps its non-version fields, and
+# its per-version values are stored as a flat [versionIndex, value, ...] list
+# that only records the points where the value changes. See dxpcommon.js.
+
+def write_version_runs(file_name, rows, prefix, version_ids):
+	keys = ['%s%s' % (prefix, version_id) for version_id in version_ids]
+
+	encoded_rows = []
+
+	for row in rows:
+		encoded_row = { key: value for key, value in row.items() if not key.startswith(prefix) }
+
+		runs = []
+		previous_value = None
+
+		for i, key in enumerate(keys):
+			value = row.get(key, '0.0.0')
+
+			if i == 0 or value != previous_value:
+				runs.extend([i, value])
+				previous_value = value
+
+		encoded_row['runs'] = runs
+		encoded_rows.append(encoded_row)
+
+	with open(file_name, 'w') as f:
+		json.dump({ 'prefix': prefix, 'versions': version_ids, 'rows': encoded_rows }, f, sort_keys=True, separators=(',', ':'))
+
 # Load data file_names
 
 def generate_metadata_files(file_metadata, schemas_file_name, fill_empty):
@@ -107,8 +135,7 @@ def generate_metadata_files(file_metadata, schemas_file_name, fill_empty):
 	schema_changes = [{ column: row[column] for column in columns if column in row } for row in schemas.values()]
 	schema_changes = sorted(schema_changes, key = lambda x: (x['name']))
 
-	with open(schemas_file_name, 'w') as f:
-		json.dump(schema_changes, f, sort_keys=True, separators=(',', ':'))
+	write_version_runs(schemas_file_name, schema_changes, 'requireSchemaVersion_', json_suffixes)
 
 def get_dxp_json_suffix(suffix):
 	return suffix if suffix[5:7] != 'de' and suffix[5:8] != 'dxp' else suffix[0:8] + suffix[8:].zfill(2)

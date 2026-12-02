@@ -245,6 +245,34 @@ def read_releng_file(folder, releng):
 				for row in reader
 		}
 
+# Write the rows as version runs: each row keeps its non-version fields, and
+# its per-version values are stored as a flat [versionIndex, value, ...] list
+# that only records the points where the value changes. See dxpcommon.js.
+
+def write_version_runs(file_name, rows, prefix, version_ids):
+	keys = ['%s%s' % (prefix, version_id) for version_id in version_ids]
+
+	encoded_rows = []
+
+	for row in rows:
+		encoded_row = { key: value for key, value in row.items() if not key.startswith(prefix) }
+
+		runs = []
+		previous_value = None
+
+		for i, key in enumerate(keys):
+			value = row.get(key, '0.0.0')
+
+			if i == 0 or value != previous_value:
+				runs.extend([i, value])
+				previous_value = value
+
+		encoded_row['runs'] = runs
+		encoded_rows.append(encoded_row)
+
+	with open(file_name, 'w') as f:
+		json.dump({ 'prefix': prefix, 'versions': version_ids, 'rows': encoded_rows }, f, sort_keys=True, separators=(',', ':'))
+
 # Load data files
 
 def generate_metadata_files(file_metadata, modules_file_name, packages_file_name, include_suites, exclude_suites):
@@ -306,8 +334,7 @@ def generate_metadata_files(file_metadata, modules_file_name, packages_file_name
 		if exclude_suites is not None:
 			module_changes = [x for x in module_changes if x['suite'] not in exclude_suites]
 
-		with open(modules_file_name, 'w') as f:
-			json.dump(module_changes, f, sort_keys=True, separators=(',', ':'))
+		write_version_runs(modules_file_name, module_changes, 'version_', json_suffixes)
 
 	# Identify package changes
 
@@ -318,8 +345,7 @@ def generate_metadata_files(file_metadata, modules_file_name, packages_file_name
 		package_changes = [{ column: row[column] for column in columns if column in row } for row in packages.values()]
 		package_changes = sorted(package_changes, key = lambda x: (x['name'], x['package']))
 
-		with open(packages_file_name, 'w') as f:
-			json.dump(package_changes, f, sort_keys=True, separators=(',', ':'))
+		write_version_runs(packages_file_name, package_changes, 'packageVersion_', json_suffixes)
 
 def get_dxp_json_suffix(suffix):
 	return suffix if suffix[5:7] != 'de' and suffix[5:8] != 'dxp' else suffix[0:8] + suffix[8:].zfill(2)

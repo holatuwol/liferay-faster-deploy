@@ -1,3 +1,4 @@
+var versionData = null;
 var schemaInfoList = null;
 var modifyState = history.pushState ? history.pushState.bind(history) : null;
 
@@ -63,6 +64,8 @@ function checkSchemaInfo() {
 		modifyState({path: newURL}, '', newURL);
 		modifyState = history.replaceState.bind(history);
 	}
+
+	selectVersions(versionData, [select1.options[select1.selectedIndex].value, select2.options[select2.selectedIndex].value]);
 
 	var name1 = 'requireSchemaVersion_' + select1.options[select1.selectedIndex].value;
 	var name2 = 'requireSchemaVersion_' + select2.options[select2.selectedIndex].value;
@@ -173,70 +176,58 @@ function checkSchemaInfo() {
 
 checkSchemaInfo = _.debounce(checkSchemaInfo, 100);
 
-var request = new XMLHttpRequest();
-var requestURL = 'https://s3-us-west-2.amazonaws.com/mdang.grow/dxpschemas.json';
+loadVersionRuns('dxpschemas.json', function(data) {
+	versionData = data;
+	schemaInfoList = versionData.rows;
 
-request.onreadystatechange = function() {
-	if (this.readyState == 4 && this.status == 200) {
-		schemaInfoList = JSON.parse(this.responseText);
-
-		var prefix = 'requireSchemaVersion_';
-
-		var addFixPack = function(select, x) {
-			for (var i = 0; i < select.options.length; i++) {
-				if (select.options[i].value == x) {
-					return select;
-				}
+	var addFixPack = function(select, x) {
+		for (var i = 0; i < select.options.length; i++) {
+			if (select.options[i].value == x) {
+				return select;
 			}
+		}
 
-			var option = document.createElement('option');
+		var option = document.createElement('option');
 
-			option.value = x;
-			option.innerHTML = getFixPackDisplayText(x);
-			select.appendChild(option);
+		option.value = x;
+		option.innerHTML = getFixPackDisplayText(x);
+		select.appendChild(option);
 
-			return select;
+		return select;
+	};
+
+	var fixPackIds = versionData.versionIds;
+
+	fixPackIds.reduce(addFixPack, select1);
+	fixPackIds.reduce(addFixPack, select2);
+
+	setIndex(select1, select1Value);
+	setIndex(select2, select2Value);
+
+	$(select1).trigger('chosen:updated');
+	$(select2).trigger('chosen:updated');
+
+	select1.onchange = checkSchemaInfo;
+	select2.onchange = checkSchemaInfo;
+	nameFilter.oninput = checkSchemaInfo;
+	nameFilter.onpropertychange = checkSchemaInfo;
+
+	if (changeFilter) {
+		changeFilter.onchange = checkSchemaInfo;
+	}
+
+	if (sourceVersionFilter && targetVersionFilter) {
+		populateVersionFilterSelect(sourceVersionFilter, fixPackIds);
+		populateVersionFilterSelect(targetVersionFilter, fixPackIds);
+
+		sourceVersionFilter.onchange = function() {
+			applyVersionFilter(sourceVersionFilter, select1, fixPackIds, addFixPack, setIndex, checkSchemaInfo);
 		};
 
-		var fixPackIds = Object.keys(schemaInfoList[0])
-			.filter(x => x.indexOf(prefix) == 0)
-			.map(x => x.substring(prefix.length))
-			.sort(compareFixPackIds);
+		targetVersionFilter.onchange = function() {
+			applyVersionFilter(targetVersionFilter, select2, fixPackIds, addFixPack, setIndex, checkSchemaInfo);
+		};
+	}
 
-		fixPackIds.reduce(addFixPack, select1);
-		fixPackIds.reduce(addFixPack, select2);
-
-		setIndex(select1, select1Value);
-		setIndex(select2, select2Value);
-
-		$(select1).trigger('chosen:updated');
-		$(select2).trigger('chosen:updated');
-
-		select1.onchange = checkSchemaInfo;
-		select2.onchange = checkSchemaInfo;
-		nameFilter.oninput = checkSchemaInfo;
-		nameFilter.onpropertychange = checkSchemaInfo;
-
-		if (changeFilter) {
-			changeFilter.onchange = checkSchemaInfo;
-		}
-
-		if (sourceVersionFilter && targetVersionFilter) {
-			populateVersionFilterSelect(sourceVersionFilter, fixPackIds);
-			populateVersionFilterSelect(targetVersionFilter, fixPackIds);
-
-			sourceVersionFilter.onchange = function() {
-				applyVersionFilter(sourceVersionFilter, select1, fixPackIds, addFixPack, setIndex, checkSchemaInfo);
-			};
-
-			targetVersionFilter.onchange = function() {
-				applyVersionFilter(targetVersionFilter, select2, fixPackIds, addFixPack, setIndex, checkSchemaInfo);
-			};
-		}
-
-		checkSchemaInfo();
-	};
-};
-
-request.open('GET', requestURL, true);
-request.send();
+	checkSchemaInfo();
+});

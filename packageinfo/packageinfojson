@@ -90,12 +90,16 @@ upload_html() {
 	s3upload common.js
 	local COMMON_JS_MODIFIED=$(date -r common.js '+%s')
 
+	s3upload dxpcommon.js
+	local DXPCOMMON_JS_MODIFIED=$(date -r dxpcommon.js '+%s')
+
 	for file in dxppackages dxpmodules dxpschemas dxpjslibrary; do
 		s3upload ${file}.js
 
 		local FILE_JS_MODIFIED=$(date -r ${file}.js '+%s')
 
 		sed -i '/<script src="common.js/s@"common.js.*"@"common.js?t='${COMMON_JS_MODIFIED}'"@g' ${file}.html
+		sed -i '/<script src="dxpcommon.js/s@"dxpcommon.js.*"@"dxpcommon.js?t='${DXPCOMMON_JS_MODIFIED}'"@g' ${file}.html
 		sed -i '/<script src="'${file}'.js/s@"'${file}'.js.*"@"'${file}'.js?t='${FILE_JS_MODIFIED}'"@g' ${file}.html
 
 		s3upload ${file}.html

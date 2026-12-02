@@ -302,33 +302,23 @@ dependencies() {
 		return 0
 	fi
 
-	for folder in global portal; do
-		if [ "" == "$(git show ${1}:lib/${folder}/dependencies.properties 2> /dev/null)" ]; then
-			return 0
-		fi
-	done
-
-	for library in jsp-api mail servlet-api; do
-		if [ "" == "$(git show ${1}:lib/development/dependencies.properties | grep "^${library}=")" ]; then
-			return 0
-		fi
-	done
-
 	if ! checkfile $1 dependencies; then
 		return 0
 	fi
 
 	echo "Generating dependencies info for $1: ${OUTPUT_FILE}"
 
-	for library in jsp-api mail servlet-api; do
-		grep "^${library}=" lib/development/dependencies.properties | sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/development/\1.jar,\2,\3,@g' >> ${OUTPUT_FILE}
-	done
+	if [ -f lib/development/dependencies.properties ]; then
+		for library in jsp-api mail servlet-api; do
+			grep "^${library}=" lib/development/dependencies.properties | sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/development/\1.jar,\2,\3,@g' >> ${OUTPUT_FILE}
+		done
+	fi
 
-	sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/global/\1.jar,\2,\3,@g' lib/global/dependencies.properties >> ${OUTPUT_FILE}
+	test -f lib/global/dependencies.properties && sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/global/\1.jar,\2,\3,@g' lib/global/dependencies.properties >> ${OUTPUT_FILE}
 
 	echo >> ${OUTPUT_FILE}
 
-	sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/portal/\1.jar,\2,\3,@g' lib/portal/dependencies.properties >> ${OUTPUT_FILE}
+	test -f lib/portal/dependencies.properties && sed 's@^\([^=]*\)=\([^:]*\):\([^:]*\):@lib/portal/\1.jar,\2,\3,@g' lib/portal/dependencies.properties >> ${OUTPUT_FILE}
 
 	echo >> ${OUTPUT_FILE}
 }
