@@ -34,12 +34,6 @@ shopt -s nullglob
 
 mkdir -p prev
 
-if [ -d next ]; then
-	for file in next/*; do
-		cp -f "${file}" prev/
-	done
-fi
-
 rm -rf next
 mkdir next
 
