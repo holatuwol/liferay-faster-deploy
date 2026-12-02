@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           Patcher Read-Only Views Links
 // @namespace      holatuwol
-// @version        12.4
+// @version        12.5
 // @updateURL      https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @downloadURL    https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @match          https://patcher.liferay.com/group/guest/patching
@@ -35,7 +35,8 @@ a.included-in-baseline:hover {
 
 textarea[inputcssclass="osb-patcher-input-wide"],
 textarea[maxlength="2000000"] {
-  min-height: 3em;
+  min-height: 10vh;
+  min-width: 60vw;
   height: auto !important;
   field-sizing: content;
 }
@@ -45,10 +46,6 @@ p[inputcssclass="osb-patcher-input-wide"] {
   padding: 4px 6px;
   margin-right: 5px;
   width: 60em;
-}
-
-.osb-patcher-max-height #_1_WAR_osbpatcherportlet_patcherBuildName {
-  height: 5em;
 }
 
 select#_1_WAR_osbpatcherportlet_statusFilter {
@@ -2514,8 +2511,10 @@ function rearrangeColumns() {
     }
     var accountElement = querySelector('patcherBuildAccountEntryCode');
     if (!accountElement) {
-        var labelElement = document.querySelector('label[for="' + ns + 'account-code"]');
-        accountElement = labelElement.nextSibling;
+        var accountLabelElement = document.querySelector('label[for="' + ns + 'account-code"], label[for="' + ns + 'account"]');
+        if (accountLabelElement) {
+            accountElement = accountLabelElement.nextElementSibling;
+        }
     }
     if (!accountElement) {
         return;
