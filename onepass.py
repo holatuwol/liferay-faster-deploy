@@ -4,6 +4,7 @@ from collections import defaultdict
 import json
 import os
 from pathlib import Path
+import shutil
 from subprocess import Popen, PIPE
 
 try:
@@ -15,12 +16,19 @@ except ImportError:
 
 
 def _get_windows_binary():
-    windows_home = os.environ.get('WINDOWS_HOME')
+    cmd_binary = shutil.which('cmd.exe')
 
-    if windows_home is None or len(windows_home) == 0:
+    if cmd_binary is None:
         return None
 
-    matches = list(Path('%s/AppData/Local/Microsoft/WinGet/Packages' % windows_home).rglob('op.exe'))
+    pipe = Popen([cmd_binary, '/c', 'echo %USERNAME%'], stdout=PIPE, stderr=DEVNULL)
+    out, _ = pipe.communicate()
+    windows_user_name = out.decode("UTF-8", "replace").strip()
+
+    if len(windows_user_name) == 0:
+        return None
+
+    matches = list(Path('/mnt/c/Users/%s/AppData/Local/Microsoft/WinGet/Packages' % windows_user_name).rglob('op.exe'))
 
     if matches:
         return matches[0]
@@ -28,15 +36,15 @@ def _get_windows_binary():
     return None
 
 def _op(cmd, args):
-    op_binary = None
+    op_binary = shutil.which('op')
 
-    if os.path.exists('/usr/bin/op'):
-        op_binary = '/usr/bin/op'
-    else:
+    if op_binary is None:
         op_binary = _get_windows_binary()
 
-    pipe = Popen([op_binary, cmd] + list(args), stdout=PIPE, stderr=PIPE)
-    out, err = pipe.communicate()
+    assert op_binary is not None, 'Missing 1Password CLI'
+
+    pipe = Popen([op_binary, cmd] + list(args), stdout=PIPE, stderr=DEVNULL)
+    out, _ = pipe.communicate()
     return out.decode("UTF-8", "replace").strip()
 
 
