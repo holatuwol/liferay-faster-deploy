@@ -1,12 +1,12 @@
 #!/bin/bash
 
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
+
 dirnames() {
 	python $(dirname "${BASH_SOURCE[0]}")/dirnames.py
 }
 
 jrebel() {
-	local SCRIPT_FOLDER=$(dirname "${BASH_SOURCE[0]}")
-
 	. $(dirname "${BASH_SOURCE[0]}")/appserverprops
 
 	if [ "" == "$LIFERAY_HOME" ]; then

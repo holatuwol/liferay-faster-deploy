@@ -1,6 +1,6 @@
 #!/bin/bash
 
-SCRIPT_FOLDER=$(dirname $0)
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 source ${SCRIPT_FOLDER}/packageinfo
 
 # packageinfo_tag adds each tag it fetches to the JavaScript library versions,
@@ -95,7 +95,7 @@ update_one() {
 	version=${1}
 
 	pushd ${SHALLOW_CLONE_ROOT}
-	. $(dirname ${BASH_SOURCE[0]})/../setopts
+	. ${SCRIPT_FOLDER}/../setopts
 
 	GIT_ROOT=${SHALLOW_CLONE_ROOT}
 	OUTPUT_FOLDER="${PACKAGEINFO_ROOT}/7.4.x/metadata"

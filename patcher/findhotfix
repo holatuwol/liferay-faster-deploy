@@ -5,6 +5,6 @@ if [ "" == "$(git config 1password.liferay)" ]; then
 	exit 1
 fi
 
-SCRIPT_FOLDER=$(dirname ${BASH_SOURCE[0]})
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 
 python "${SCRIPT_FOLDER}/findhotfix.py" $1 | grep -o '^http://files.liferay.com/.*$'

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-SCRIPT_FOLDER=$(dirname $0)
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 source ${SCRIPT_FOLDER}/../bin/activate
 
 bootstrap() {
@@ -224,7 +224,7 @@ checkfile() {
 	mkdir -p ${GIT_ROOT}/.redeploy
 	fetch_releng_commits $1
 	touch ${GIT_ROOT}/.redeploy/$1
-	$(dirname $0)/../sourcetrie
+	${SCRIPT_FOLDER}/../sourcetrie
 }
 
 COMMIT_RSYNC_MASTER='129fa62ef21429c5305e82a3d0b4ebf3b9330a5b'
@@ -257,7 +257,7 @@ dependencies() {
 }
 
 dirnames() {
-	python $(dirname $0)/../dirnames.py
+	python ${SCRIPT_FOLDER}/../dirnames.py
 }
 
 fixbuildprops() {
@@ -286,7 +286,7 @@ jsversions() {
 
 	echo "Updating JavaScript library versions for $1: ${JSLIBRARY_JSON}"
 
-	python $(dirname ${BASH_SOURCE[0]})/jsversions.py "${JSLIBRARY_JSON}" $1
+	python ${SCRIPT_FOLDER}/jsversions.py "${JSLIBRARY_JSON}" $1
 }
 
 packageinfo() {
@@ -312,7 +312,7 @@ packageinfo() {
 
 	git ls-files ${SCAN_FOLDER} | grep -F '/packageinfo' | grep -v '^modules/sdk/' | grep -v '^modules/test/' | grep -v '^modules/util/' | dirnames | sort >> ${GIT_ROOT}/.redeploy/packageinfo.txt
 
-	python $(dirname $0)/packageinfo.py $OUTPUT_FILE
+	python ${SCRIPT_FOLDER}/packageinfo.py $OUTPUT_FILE
 
 	# Handle portal-compat modules
 
@@ -351,7 +351,7 @@ packageinfo_compat() {
 
 		pushd $folder > /dev/null
 
-		$(dirname ${BASH_SOURCE[0]})/../gw classes
+		${GIT_ROOT}/gw classes
 
 		for packageinfofile in $(find classes -name packageinfo); do
 			local package_name=$(dirname $packageinfofile | tr '/' '.' | cut -d'.' -f 2-)
@@ -369,7 +369,7 @@ packageinfo_release() {
 
 	pushd "${GIT_ROOT}" > /dev/null
 
-	. $(dirname ${BASH_SOURCE[0]})/../setopts
+	. ${SCRIPT_FOLDER}/../setopts
 
 	if [[ 0 -ne $? ]]; then
 		return 1

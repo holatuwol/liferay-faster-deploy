@@ -1,5 +1,7 @@
 #!/bin/bash
 
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
+
 timeecho() {
 	echo '['$(date '+%H:%M:%S')']' $@
 }
@@ -49,7 +51,6 @@ check_tomcat() {
 		return 1
 	fi
 
-	SCRIPT_FOLDER=$(dirname ${BASH_SOURCE[0]})
 	. ${SCRIPT_FOLDER}/../appserverprops
 
 	if [ "" == "${CATALINA_HOME}" ]; then

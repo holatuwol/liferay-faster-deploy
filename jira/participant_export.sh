@@ -1,6 +1,6 @@
 #!/bin/bash
 
-SCRIPT_FOLDER=$(dirname $0)
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 source ${SCRIPT_FOLDER}/../bin/activate
 
 mkdir -p issue_export participant_export

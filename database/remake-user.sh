@@ -2,7 +2,7 @@
 
 export ORACLE_SID='ORCLCDB'
 
-SCRIPT_FOLDER=$(dirname ${BASH_SOURCE[0]})
+SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 
 sqlplus / AS SYSDBA @remake-user.sql
 
