@@ -44,7 +44,7 @@ Afterwards, `check_missing_lsvs` prints LSV issues that have a CVE but never mad
 
 - `releases.json`: the list of known releases. Release names are matched against it.
 - `security_issue_extra_fix_versions.json`: extra fix versions for each ticket, added by hand.
-- `releases.production/<version>.keys.json`: lists of tickets shipped in a 6.1, 6.2, 7.0 or 7.1 release. Each ticket listed is given that release as an extra fix version.
+- `releases.production/<version>.keys.json.gz`: gzipped lists of tickets shipped in a 6.1, 6.2, 7.0 or 7.1 release. Each ticket listed is given that release as an extra fix version.
 - `security_issue_extra_affects_versions.json`: extra affects versions for each ticket, added by hand. This file is optional.
 
 ### Reading the fix versions of a single Jira issue

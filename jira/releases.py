@@ -1,5 +1,6 @@
 from collections import defaultdict, OrderedDict
 from datetime import datetime, timezone
+import gzip
 import inspect
 import json
 import os
@@ -12,6 +13,24 @@ sys.path.insert(0, dirname(dirname(abspath(inspect.getfile(inspect.currentframe(
 from jira import await_get_request, get_issues, get_issue_changelog, get_releases, jira_base_url, jira_env
 
 reload_fixed_issues = False
+
+# Release files in releases.{jira_env}/ are stored gzipped, since the raw files
+# are very large and compress to less than a tenth of their size. They are
+# written with a fixed mtime and no file name in the gzip header, so the same
+# content always produces the same bytes (releases.sh relies on this to only
+# upload files that changed).
+
+def get_release_file_name(release_name, suffix=''):
+    return f'releases.{jira_env}/{release_name}{suffix}.json.gz'
+
+def load_release_file(file_name):
+    with gzip.open(file_name, 'rt', encoding='utf-8') as f:
+        return json.load(f)
+
+def save_release_file(file_name, data, **kwargs):
+    with open(file_name, 'wb') as raw:
+        with gzip.GzipFile(filename='', mode='wb', fileobj=raw, compresslevel=6, mtime=0) as gz:
+            gz.write(json.dumps(data, **kwargs).encode('utf-8'))
 
 quarterly_releases = {
     '2023.q3': 92,
@@ -231,8 +250,8 @@ def get_issue_compact(fixed_issue):
 def get_jira_fixed_issues(release_name, release_ids):
     release_cf = get_release_cf(release_name)
 
-    release_keys_file_name = f'releases.{jira_env}/{release_name}.keys.json'
-    release_raw_file_name = f'releases.{jira_env}/{release_name}.raw.json'
+    release_keys_file_name = get_release_file_name(release_name, '.keys')
+    release_raw_file_name = get_release_file_name(release_name, '.raw')
 
     if release_ids is not None and len(release_ids) > 0 and release_cf > 0:
         query = 'fixVersion in (%s) OR (project in ("LPE","LPS","LPD") AND cf[10210] = %s)' % (','.join(release_ids), release_cf)
@@ -248,23 +267,20 @@ def get_jira_fixed_issues(release_name, release_ids):
 
     if exists(release_keys_file_name):
         if exists(release_raw_file_name):
-            with open(release_raw_file_name, 'r') as f:
-                return json.load(f)
+            return load_release_file(release_raw_file_name)
 
         if not exists(release_keys_file_name):
             print(f'unrecognized release {release_name}')
             return {}
 
-        with open(release_keys_file_name, 'r') as f:
-            issue_keys = json.load(f)
+        issue_keys = load_release_file(release_keys_file_name)
 
         query = f'key in ({','.join(issue_keys)})'
 
         fixed_issues = get_issues(query, None, render=True)
     else:
         if exists(release_raw_file_name):
-            with open(release_raw_file_name, 'r') as f:
-                return json.load(f)
+            return load_release_file(release_raw_file_name)
 
         fixed_issues = get_issues(query, None, render=True)
 
@@ -279,8 +295,7 @@ def get_jira_fixed_issues(release_name, release_ids):
         if is_shareable_issue(fixed_issue):
             release_issues[fixed_issue_key] = fixed_issue
 
-    with open(release_raw_file_name, 'w') as f:
-        json.dump(release_issues, f, sort_keys=False, separators=(',', ':'))
+    save_release_file(release_raw_file_name, release_issues, sort_keys=False, separators=(',', ':'))
 
     return release_issues
 
@@ -491,13 +506,12 @@ def pull_updates():
         release_ulevel = get_release_ulevel(release_name)
         update_fixed_issues[release_ulevel] = set(fixed_issues.keys())
 
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
 
         if not exists(release_file_name):
             print(f'Writing {release_name} metadata')
 
-            with open(release_file_name, 'w') as f:
-                json.dump(fixed_issues, f, sort_keys=False, separators=(',', ':'))
+            save_release_file(release_file_name, fixed_issues, sort_keys=False, separators=(',', ':'))
 
 def pull_quarterlies():
     with open(f'releases.{jira_env}.json', 'r') as f:
@@ -507,7 +521,7 @@ def pull_quarterlies():
         if release_name.find('.q') == -1:
             continue
 
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
 
         print(f'Pulling {release_name} metadata')
 
@@ -524,8 +538,7 @@ def pull_quarterlies():
         if not exists(release_file_name):
             print(f'Writing {release_name} metadata')
 
-            with open(f'releases.{jira_env}/{release_name}.json', 'w') as f:
-                json.dump(fixed_issues, f, sort_keys=False, separators=(',', ':'))
+            save_release_file(release_file_name, fixed_issues, sort_keys=False, separators=(',', ':'))
 
 pull_updates()
 pull_quarterlies()
@@ -604,20 +617,18 @@ def check_changelogs():
 
     for i, issue_keys in update_fixed_issues.items():
         release_name = '7.4.13-u%d' % i if i > 0 else '7.4.13-ga1'
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
         if len(issue_keys) == 0:
             os.remove(release_file_name)
         else:
-            with open(release_file_name, 'w') as f:
-                json.dump({key: ticket_summaries[key] for key in sorted(issue_keys, key=ticket_sort_key)}, f)
+            save_release_file(release_file_name, {key: ticket_summaries[key] for key in sorted(issue_keys, key=ticket_sort_key)})
 
     for release_name, issue_keys in quarterly_fixed_issues.items():
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
         if len(issue_keys) == 0:
             os.remove(release_file_name)
         else:
-            with open(release_file_name, 'w') as f:
-                json.dump({key: ticket_summaries[key] for key in sorted(issue_keys, key=ticket_sort_key)}, f)
+            save_release_file(release_file_name, {key: ticket_summaries[key] for key in sorted(issue_keys, key=ticket_sort_key)})
 
     with open(f'releases.{jira_env}.json', 'w') as f:
         json.dump(releases, f, sort_keys=False, indent=2, separators=(',', ': '))
@@ -663,13 +674,12 @@ def save_releases_ndjson():
     release_keys = {}
 
     for release_name in releases.keys():
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
 
         if not exists(release_file_name):
             continue
 
-        with open(release_file_name, 'r') as f:
-            release_tickets = json.load(f)
+        release_tickets = load_release_file(release_file_name)
 
         tickets.update(release_tickets)
         release_keys[release_name] = list(release_tickets.keys())
@@ -678,18 +688,16 @@ def save_releases_ndjson():
     # have outdated copies of a ticket, so that they match the ndjson file
 
     for release_name in release_keys.keys():
-        release_file_name = f'releases.{jira_env}/{release_name}.json'
+        release_file_name = get_release_file_name(release_name)
 
-        with open(release_file_name, 'r') as f:
-            release_tickets = json.load(f)
+        release_tickets = load_release_file(release_file_name)
 
         updated_tickets = {key: tickets[key] for key in release_tickets.keys()}
 
         if updated_tickets != release_tickets:
             print(f'Updating outdated tickets in {release_name} metadata')
 
-            with open(release_file_name, 'w') as f:
-                json.dump(updated_tickets, f, sort_keys=False, separators=(',', ':'))
+            save_release_file(release_file_name, updated_tickets, sort_keys=False, separators=(',', ':'))
 
     with open(f'releases.{jira_env}.ndjson', 'w') as out:
         for key in sorted(tickets.keys(), key=ticket_sort_key):

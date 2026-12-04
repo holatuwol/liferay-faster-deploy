@@ -3,7 +3,7 @@
 SCRIPT_FOLDER=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
 source ${SCRIPT_FOLDER}/../bin/activate
 
-python releases.py
+cd "${SCRIPT_FOLDER}"
 
 if [ "" == "${AWS_PROFILE}" ]; then
 	AWS_PROFILE='default'
@@ -13,39 +13,52 @@ if [ "" == "${S3_BUCKET}" ]; then
 	S3_BUCKET='mdang.grow'
 fi
 
-# Each releases.production/<name>.json has a <name>.json.sha256 (in sha256sum
-# format) recording the hash of the file as of its last upload, so a file is
-# only uploaded when it is new or its hash has changed.
+# Each releases.production/<name>.json.gz is uploaded as-is to
+# releases/<name>.json (with Content-Encoding: gzip), and has a
+# <name>.json.gz.sha256 (in sha256sum format) recording the hash of the file as
+# of its last upload, so a file is only uploaded when it is new or its hash has
+# changed. releases.py writes the files deterministically, so rewriting a file
+# with the same content does not change its hash.
 
-if [ ! -d releases.production ]; then
-	aws s3 --profile ${AWS_PROFILE} sync s3://${S3_BUCKET}/releases/ releases.production/
+# Download any files on S3 that are missing locally (all of them on a fresh
+# clone). Since the local names have a .gz suffix that the S3 names do not,
+# s3 sync cannot match them up by itself, so it is only given the missing
+# files to download.
 
-	pushd releases.production > /dev/null
-
-	for file in *.json; do
-		mv ${file} ${file}.gz
-		gunzip -c ${file}.gz > ${file}
-		rm ${file}.gz
-		sha256sum ${file} > ${file}.sha256
-	done
-
-	popd > /dev/null
-fi
+mkdir -p releases.production
 
 pushd releases.production > /dev/null
 
-# Remove files from S3 that no longer exist locally
+MISSING_FILES=$(comm -23 \
+	<(aws s3 --profile ${AWS_PROFILE} ls s3://${S3_BUCKET}/releases/ | awk '{ print $4 }' | grep '\.json$' | sort) \
+	<(ls | grep '\.json\.gz$' | sed 's/\.gz$//' | sort))
 
-aws s3 --profile ${AWS_PROFILE} ls s3://${S3_BUCKET}/releases/ | awk '{ print $4 }' | sort > ../1.txt
-ls *.json | sort > ../2.txt
+if [ "" != "${MISSING_FILES}" ]; then
+	INCLUDES=()
 
-for file in $(comm -23 ../1.txt ../2.txt); do
-	aws s3 --profile ${AWS_PROFILE} rm s3://${S3_BUCKET}/releases/${file}
-done
+	for file in ${MISSING_FILES}; do
+		INCLUDES+=(--include "${file}")
+	done
 
-rm ../1.txt ../2.txt
+	aws s3 --profile ${AWS_PROFILE} sync s3://${S3_BUCKET}/releases/ . --exclude '*' "${INCLUDES[@]}"
 
-for file in *.json.sha256; do
+	for file in ${MISSING_FILES}; do
+		if [ -f ${file} ]; then
+			mv ${file} ${file}.gz
+			sha256sum ${file}.gz > ${file}.gz.sha256
+		fi
+	done
+fi
+
+popd > /dev/null
+
+python releases.py
+
+pushd releases.production > /dev/null
+
+# Remove hashes of local files that no longer exist
+
+for file in *.json.gz.sha256; do
 	if [ ! -f "${file%.sha256}" ]; then
 		rm ${file}
 	fi
@@ -53,18 +66,14 @@ done
 
 # Upload files that are new or whose hash changed since their last upload
 
-for file in *.json; do
+for file in *.json.gz; do
 	if [ -f ${file}.sha256 ] && sha256sum --status -c ${file}.sha256; then
 		continue
 	fi
 
-	gzip -c -n ${file} > ${file}.gz
-
-	if aws s3 --profile ${AWS_PROFILE} cp ${file}.gz "s3://${S3_BUCKET}/releases/${file}" --acl public-read --metadata-directive REPLACE --content-encoding gzip; then
+	if aws s3 --profile ${AWS_PROFILE} cp ${file} "s3://${S3_BUCKET}/releases/${file%.gz}" --acl public-read --metadata-directive REPLACE --content-encoding gzip; then
 		sha256sum ${file} > ${file}.sha256
 	fi
-
-	rm ${file}.gz
 done
 
 popd > /dev/null

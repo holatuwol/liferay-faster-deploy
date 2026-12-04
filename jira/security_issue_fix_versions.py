@@ -1,4 +1,5 @@
 import ast
+import gzip
 import os
 import sys
 import orjson as json
@@ -760,11 +761,11 @@ def get_precomputed_data():
     releases_prod_dir = os.path.join(script_dir, 'releases.production')
     if os.path.exists(releases_prod_dir):
         for fname in os.listdir(releases_prod_dir):
-            if fname.endswith('.keys.json'):
-                version_name = fname[:-10]
+            if fname.endswith('.keys.json.gz'):
+                version_name = fname[:-13]
                 if version_name.startswith(('6.1.', '6.2.', '7.0.', '7.1.')):
                     try:
-                        with open(os.path.join(releases_prod_dir, fname), 'rt', encoding='utf-8') as f:
+                        with gzip.open(os.path.join(releases_prod_dir, fname), 'rt', encoding='utf-8') as f:
                             keys = json.loads(f.read())
                             for key in keys:
                                 if key not in extra_fix_versions:
