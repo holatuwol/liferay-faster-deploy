@@ -235,68 +235,6 @@ checkfile() {
 COMMIT_RSYNC_MASTER='129fa62ef21429c5305e82a3d0b4ebf3b9330a5b'
 COMMIT_RSYNC_72='f8908d61bf1c6676fbea60bf352b23d37291043b'
 
-changelog() {
-	if [ "" == "${2}" ]; then
-		return 0
-	fi
-
-	if ! checkfile ${1} changelog; then
-		return 0
-	fi
-
-	echo "Generating changelog info for $1: ${OUTPUT_FILE}"
-
-	if [ "fix-pack-dxp-2-7210" == "${1}" ]; then
-		for ticket in $(git log --pretty='%s' ${2}..${1} | grep -vF LPS-100337 | grep -o 'LPS-[1-9][0-9]*' | sort -u -n -t'-' -k2); do
-			changelog_ticket fix-pack-dxp-2-7210 fix-pack-dxp-1-7210 ${ticket} >> ${OUTPUT_FILE}
-		done
-
-		for ticket in $(git log --pretty='%s' -1 ${COMMIT_RSYNC_72} | grep -o 'LPS-[1-9][0-9]*' | grep -vF 'LPS-100337' | sort -u -n -t'-' -k2); do
-			changelog_ticket ${COMMIT_RSYNC_MASTER} 7.2.0-ga1 ${ticket} >> ${OUTPUT_FILE}
-		done
-	elif [[ $1 == marketplace-* ]]; then
-		SCAN_FOLDER=$(find . -wholename "*$(echo "$1" | sed 's@^[^-]*-\(.*\)-[0-9]*\.[0-9]*\.[0-9]*-[0-9]*$@apps/\1/@g')" | grep -vF .releng)
-
-		for ticket in $(git log --pretty='%s' ${2}..${1} -- ${SCAN_FOLDER} | grep -o '[A-Z]*-[1-9][0-9]*' | sort -u -n -t'-' -k2); do
-			changelog_ticket ${1} ${2} ${ticket} >> ${OUTPUT_FILE}
-		done
-	else
-		for ticket in $(git log --pretty='%s' ${2}..${1} | grep -o 'LPS-[1-9][0-9]*' | sort -u -n -t'-' -k2); do
-			changelog_ticket ${1} ${2} ${ticket} >> ${OUTPUT_FILE}
-		done
-	fi
-}
-
-changelog_ticket() {
-	echo -e -n "${3}\t"
-
-	(
-		for hash in $(git log --pretty='%H' --grep=${3} ${2}..${1} | grep -vF "${COMMIT_RSYNC_72}"); do
-			git diff-tree --no-commit-id --name-only -r ${hash}
-		done
-	) | sort -u > ${GIT_ROOT}/.redeploy/changes.txt
-
-	python $(dirname $0)/../gitchanges.py
-
-	(
-		for folder in $(cat .redeploy/changes_ant.txt); do
-			test -f ${folder}/bnd.bnd && test -d ${folder}/src && echo "${folder}" | sed 's/-/./g' | awk '{ print "com.liferay.portal:com.liferay." $1 }'
-		done
-
-		for folder in $(cat .redeploy/changes_gradle_1.txt .redeploy/changes_gradle_2.txt); do
-			test -f ${folder}/bnd.bnd && grep '^Bundle-SymbolicName:' ${folder}/bnd.bnd | cut -d' ' -f 2 | awk '{ print "com.liferay:" $1 }'
-		done
-
-		for file in $(grep -F dependencies.properties .redeploy/changes.txt); do
-			for hash in $(git log --pretty='%H' --grep=${3} ${2}..${1} -- ${file}); do
-				git show ${hash} -- ${file} | grep '^+.*=' | cut -d'=' -f 2 | cut -d':' -f 1,2
-			done
-		done
-	) | sed '/^$/d' | tr '\n' ',' | sed 's/,$//g'
-
-	echo ''
-}
-
 dependencies() {
 	if [[ $1 == marketplace-* ]] || [[ $1 == *-private ]]; then
 		return 0
@@ -469,7 +407,6 @@ packageinfo_tag() {
 	requireschema ${1}
 	dependencies ${1}
 	bootstrap ${1}
-	#changelog ${1} ${2}
 }
 
 releng() {
