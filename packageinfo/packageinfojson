@@ -18,6 +18,18 @@ s3upload() {
 	. ${SCRIPT_FOLDER}/s3upload $1
 }
 
+s3download() {
+	aws s3 cp s3://${S3_BUCKET}/${1} ${1}.gz
+	gunzip ${1}.gz
+}
+
+if [ ! -f "${JSLIBRARY_JSON}" ]; then
+	echo "Restoring ${JSLIBRARY_JSON} from backup"
+	cd ${SCRIPT_FOLDER}
+	s3download $(basename "${JSLIBRARY_JSON}")
+	cd -
+fi
+
 restore_backup() {
 	if [ -d ${folder}.x/metadata ]; then
 		return
@@ -26,14 +38,12 @@ restore_backup() {
 	metadata_zip="metadata-$(echo ${1} | tr -d '.')x.zip"
 	echo "Restoring metadata for ${1} from backup ${metadata_zip}"
 
-	cd ${1}.x
-	mkdir metadata
-	cd metadata
-	aws s3 cp s3://${S3_BUCKET}/${metadata_zip} ${metadata_zip}.gz
-	gunzip ${metadata_zip}.gz
+	mkdir -p ${1}.x/metadata
+	cd ${1}.x/metadata
+	s3download ${metadata_zip}
 	unzip ${metadata_zip}
 	rm ${metadata_zip}
-	cd ../..
+	cd -
 }
 
 init_shallow_clone() {
