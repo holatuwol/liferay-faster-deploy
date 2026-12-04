@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           Patcher Read-Only Views Links
 // @namespace      holatuwol
-// @version        12.5
+// @version        12.6
 // @updateURL      https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @downloadURL    https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @match          https://patcher.liferay.com/group/guest/patching
@@ -3465,7 +3465,7 @@ async function getJiraFieldsGraph(tokens) {
     const prefixes = ['LPE', 'LPD', 'LPS', 'LPSA', 'COMMERCE', 'LSV'];
     tokens = tokens.filter(token => prefixes.some(prefix => token.startsWith(prefix)));
     while (tokens.length > 0) {
-        const issues = await getJiraIssuesByKey(tokens, ['key', 'issuelinks', 'versions', 'fixVersions', 'customfield_10886'], [], false);
+        const issues = await getJiraIssuesByKey(tokens, ['key', 'issuelinks', 'versions', 'fixVersions', 'customfield_10563', 'customfield_10886'], [], false);
         tokens = [];
         for (const issue of issues) {
             if (!issue.fields) {
@@ -3664,8 +3664,28 @@ async function getJiraSecurityStatusRecord(tokens) {
             }
             fixVersions.push(`${ver} (${source})`);
         }
+        // The CVEs come from the LSV tickets linked to this ticket, either directly
+        // or through a development ticket (LPS, LPD, LPSA, COMMERCE).
+        const cveLSVKeys = new Set();
+        for (const lk of getLinkedIssueKeys(issue)) {
+            if (lk.startsWith('LSV-')) {
+                cveLSVKeys.add(lk);
+            }
+            else if (isSecurityDevToken(lk)) {
+                for (const plk of getLinkedIssueKeys(jiraFieldsGraph[lk])) {
+                    if (plk.startsWith('LSV-')) {
+                        cveLSVKeys.add(plk);
+                    }
+                }
+            }
+        }
+        const cves = new Set();
+        for (const lk of cveLSVKeys) {
+            getLSVCVEs(lk, jiraFieldsGraph[lk]).forEach(cve => cves.add(cve));
+        }
         record[key] = {
-            fixVersions: fixVersions
+            fixVersions: fixVersions,
+            cves: Array.from(cves).sort(compareTicketNames),
         };
     }
     return record;
@@ -3786,18 +3806,6 @@ function getTicketSecurityStatus(prefix, selectedVersion, jiraStatus) {
     }
     return getStatusBadgeHTML('label-danger', 'Affected', fixedInHTML);
 }
-var securityIssueSynonymsPromise = null;
-// Fetches the security issue synonyms once per page load, since changing the
-// bulk search options re-runs the search.
-function getSecurityIssueSynonyms() {
-    if (!securityIssueSynonymsPromise) {
-        securityIssueSynonymsPromise = fetchSecurityIssueSynonyms().catch(err => {
-            securityIssueSynonymsPromise = null;
-            throw err;
-        });
-    }
-    return securityIssueSynonymsPromise;
-}
 var jiraSecurityStatusCache = {};
 function getJiraSecurityStatusCacheKey(tokens) {
     return tokens.slice().sort().join(',');
@@ -3815,42 +3823,167 @@ async function getCachedJiraSecurityStatusRecord(tokens) {
     }
     return record;
 }
-async function fetchSecurityIssueSynonyms() {
-    const url = 'https://s3-us-west-2.amazonaws.com/mdang.grow/security_issue_synonyms.ndjson';
-    var res = await fetch(url);
-    if (!res.ok)
-        throw new Error(`${res.status} ${res.statusText} for ${url}`);
-    if (!res.body)
-        throw new Error(`Missing response body for ${url}`);
-    const reader = res.body.getReader();
-    if (!reader) {
-        return {};
+// LSV-1684 lists its CVEs somewhere other than its CVE field, so they are
+// hard-coded here, as they are in security_issue_synonyms.py.
+var HARD_CODED_LSV_CVES = {
+    'LSV-1684': [
+        'CVE-2026-22735', 'CVE-2026-22737', 'CVE-2026-22740', 'CVE-2026-22741',
+        'CVE-2026-41838', 'CVE-2026-41839', 'CVE-2026-41840', 'CVE-2026-41841',
+        'CVE-2026-41842', 'CVE-2026-41843', 'CVE-2026-41844', 'CVE-2026-41845',
+        'CVE-2026-41846', 'CVE-2026-41848', 'CVE-2026-41850', 'CVE-2026-41851',
+        'CVE-2026-41852', 'CVE-2026-41853', 'CVE-2026-41854'
+    ],
+};
+var SECURITY_DEV_PREFIXES = ['LPS-', 'LPD-', 'LPSA-', 'COMMERCE-'];
+function isCVEToken(token) {
+    return token.indexOf('CVE-') == 0 || token.indexOf('PRISMA-') == 0;
+}
+function isLSVToken(token) {
+    return token.indexOf('LSV-') == 0;
+}
+// CVEs and LSV tickets are not fixes themselves, so bulk search looks for the
+// LPE tickets that fix them instead.
+function isSecurityToken(token) {
+    return isCVEToken(token) || isLSVToken(token);
+}
+function isSecurityDevToken(token) {
+    return SECURITY_DEV_PREFIXES.some(prefix => token.indexOf(prefix) == 0);
+}
+function compareTicketNames(a, b) {
+    return a.localeCompare(b, undefined, { numeric: true });
+}
+function getLinkedIssueKeys(fields) {
+    if (!fields || !fields.issuelinks) {
+        return [];
     }
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    const dataList = [];
-    while (true) {
-        const { value, done } = await reader.read();
-        if (done)
-            break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed) {
-                dataList.push(JSON.parse(trimmed));
+    return fields.issuelinks
+        .map(link => (link.outwardIssue || link.inwardIssue))
+        .filter(linkedIssue => !!linkedIssue)
+        .map(linkedIssue => linkedIssue.key);
+}
+// Returns the CVEs that an LSV ticket fixes, which are listed in its CVE field
+// (customfield_10563).
+function getLSVCVEs(key, fields) {
+    var cves = new Set(HARD_CODED_LSV_CVES[key] || []);
+    var cveField = fields && fields.customfield_10563;
+    if (typeof cveField === 'string') {
+        for (var cve of (cveField.match(/\b(?:CVE|PRISMA)-\d{4}-\d+\b/gi) || [])) {
+            cves.add(cve.toUpperCase());
+        }
+    }
+    return Array.from(cves).sort(compareTicketNames);
+}
+// Remembers the LPE tickets for each CVE or LSV ticket, and the CVEs for each
+// LSV ticket, since changing the bulk search options re-runs the search.
+var securityTokenToLPECache = {};
+var lsvToCVECache = {};
+async function getSecurityTokenToLPELookup(tokens) {
+    var uncachedTokens = tokens.filter(token => !(token in securityTokenToLPECache));
+    if (uncachedTokens.length > 0) {
+        addSpinner(2);
+        var lookup = await fetchSecurityTokenLookup(uncachedTokens);
+        removeSpinner();
+        // If we couldn't reach Jira (such as not being logged in), try again next
+        // time instead of remembering that there were no LPE tickets.
+        if (lookup) {
+            for (var token of uncachedTokens) {
+                securityTokenToLPECache[token] = lookup.lpeKeys[token] || [];
+            }
+            Object.assign(lsvToCVECache, lookup.lsvCVEs);
+        }
+    }
+    return tokens.reduce((acc, token) => {
+        acc[token] = securityTokenToLPECache[token] || [];
+        return acc;
+    }, {});
+}
+// Finds the LSV tickets for the CVEs (those whose CVE field, customfield_10563,
+// mentions them) along with the LSV tickets that were asked for directly, and
+// then finds the LPE tickets linked to those LSV tickets, either directly or
+// through a development ticket (LPS, LPD, LPSA, COMMERCE). Returns null if
+// Jira could not be reached.
+async function fetchSecurityTokenLookup(tokens) {
+    try {
+        await getJiraAPIResponse('/rest/api/3/myself');
+    }
+    catch (e) {
+        return null;
+    }
+    var lsvFields = ['key', 'issuelinks', 'customfield_10563'];
+    var cves = tokens.filter(isCVEToken);
+    var requestedCVEs = new Set(cves);
+    var requestedLSVKeys = new Set(tokens.filter(isLSVToken));
+    var lsvIssues = [];
+    const chunkSize = 20;
+    for (let i = 0; i < cves.length; i += chunkSize) {
+        const chunk = cves.slice(i, i + chunkSize);
+        const jql = 'project = LSV AND (' + chunk.map(cve => `cf[10563] ~ "\\"${cve}\\""`).join(' OR ') + ')';
+        lsvIssues = lsvIssues.concat(await getJiraIssues(jql, lsvFields, [], false));
+    }
+    var hardCodedLSVKeys = Object.keys(HARD_CODED_LSV_CVES).filter(key => HARD_CODED_LSV_CVES[key].some(cve => requestedCVEs.has(cve)));
+    var missingLSVKeys = Array.from(new Set([...hardCodedLSVKeys, ...requestedLSVKeys]))
+        .filter(key => !lsvIssues.some(issue => issue.key == key));
+    if (missingLSVKeys.length > 0) {
+        lsvIssues = lsvIssues.concat(await getJiraIssuesByKey(missingLSVKeys, lsvFields, [], false));
+    }
+    updateSpinner(1);
+    var lpeKeys = {};
+    var lsvCVEs = {};
+    var devKeyTokens = {};
+    var addLPEKey = function (token, lpeKey) {
+        (lpeKeys[token] = lpeKeys[token] || new Set()).add(lpeKey);
+    };
+    for (var lsvIssue of lsvIssues) {
+        var issueCVEs = getLSVCVEs(lsvIssue.key, lsvIssue.fields);
+        lsvCVEs[lsvIssue.key] = issueCVEs;
+        // The LPE tickets for this LSV ticket fix each of the CVEs we asked for
+        // that it lists (Jira's text search is fuzzy, so make sure that the CVE
+        // field really lists the CVE), and the LSV ticket itself if we asked for
+        // it.
+        var lsvTokens = issueCVEs.filter(cve => requestedCVEs.has(cve));
+        if (requestedLSVKeys.has(lsvIssue.key)) {
+            lsvTokens.push(lsvIssue.key);
+        }
+        for (var linkedKey of getLinkedIssueKeys(lsvIssue.fields)) {
+            for (var token of lsvTokens) {
+                if (linkedKey.indexOf('LPE-') == 0) {
+                    addLPEKey(token, linkedKey);
+                }
+                else if (isSecurityDevToken(linkedKey)) {
+                    (devKeyTokens[linkedKey] = devKeyTokens[linkedKey] || new Set()).add(token);
+                }
             }
         }
     }
-    const finalTrimmed = buffer.trim();
-    if (finalTrimmed) {
-        dataList.push(JSON.parse(finalTrimmed));
+    var devKeys = Object.keys(devKeyTokens);
+    if (devKeys.length > 0) {
+        var devIssues = await getJiraIssuesByKey(devKeys, ['key', 'issuelinks'], [], false);
+        for (var devIssue of devIssues) {
+            var devTokens = devKeyTokens[devIssue.key];
+            if (!devTokens) {
+                continue;
+            }
+            for (var linkedKey of getLinkedIssueKeys(devIssue.fields)) {
+                if (linkedKey.indexOf('LPE-') == 0) {
+                    devTokens.forEach(token => addLPEKey(token, linkedKey));
+                }
+            }
+        }
     }
-    return dataList.reduce((acc, next) => {
-        acc[next['key']] = next['value'];
-        return acc;
-    }, {});
+    updateSpinner(1);
+    return {
+        lpeKeys: Object.keys(lpeKeys).reduce((acc, token) => {
+            acc[token] = Array.from(lpeKeys[token]).sort(compareTicketNames);
+            return acc;
+        }, {}),
+        lsvCVEs: lsvCVEs,
+    };
+}
+function getCVEListHTML(cves) {
+    if (cves.length == 0) {
+        return '';
+    }
+    return `<br/><span style="font-weight: normal; font-size: 0.9em; color: #555;">(${cves.map(cve => `<span class="bulk-search-ticket-name">${cve}</span>`).join(', ')})</span>`;
 }
 function getBulkSearchURL(tokens, version) {
     var params = new URLSearchParams();
@@ -3991,23 +4124,12 @@ function generateBulkSearchContentArea(request) {
         var rawText = tokenListInput.value;
         var tokensSet = new Set(rawText.split(/[\n,]+/).map(t => t.trim()).filter(Boolean));
         var tokensList = Array.from(tokensSet);
-        var cveTokensList = tokensList.filter(it => it.indexOf('CVE-') == 0 || it.indexOf('PRISMA-') == 0);
-        var cveFixTokensSet = new Set();
-        var synonymLookup = await getSecurityIssueSynonyms();
-        var isCVE = (it) => it.indexOf('CVE-') == 0 || it.indexOf('PRISMA-') == 0;
-        var isLPE = (it) => it.indexOf('LPE-') == 0;
-        var cveToLPELookup = Object.keys(synonymLookup).filter(isCVE).reduce((acc, next) => {
-            acc[next] = synonymLookup[next].filter(isLPE);
-            return acc;
-        }, {});
-        var lpeToCVELookup = Object.keys(synonymLookup).filter(isLPE).reduce((acc, next) => {
-            acc[next] = synonymLookup[next].filter(isCVE);
-            return acc;
-        }, {});
-        var nonCVETokensList = tokensList.filter(it => it.indexOf('CVE-') == -1 && it.indexOf('PRISMA-') == -1);
-        if (cveTokensList.length > 0) {
-            cveFixTokensSet = new Set(cveTokensList.map(it => cveToLPELookup[it] || []).reduce((acc, next) => acc.concat(next), []));
-            tokensSet = new Set([...nonCVETokensList, ...cveFixTokensSet]);
+        var securityTokensList = tokensList.filter(isSecurityToken);
+        var fixTokensList = tokensList.filter(it => !isSecurityToken(it));
+        var securityTokenToLPELookup = await getSecurityTokenToLPELookup(securityTokensList);
+        if (securityTokensList.length > 0) {
+            var securityFixTokensSet = new Set(securityTokensList.map(it => securityTokenToLPELookup[it] || []).reduce((acc, next) => acc.concat(next), []));
+            tokensSet = new Set([...fixTokensList, ...securityFixTokensSet]);
             tokensList = Array.from(tokensSet);
         }
         var selectedPrefix = prefixSelect.value;
@@ -4036,21 +4158,35 @@ function generateBulkSearchContentArea(request) {
                 unknownReason: unknownReason,
             };
         };
-        var cveRows = cveTokensList.map(cve => {
-            var cveFixes = cveToLPELookup[cve] || [];
-            var cveFixVersions = new Set(cveFixes.map(ticket => Array.from(availableFixVersions[ticket]) || []).reduce((acc, next) => acc.concat(next), []));
-            var fixStatus = getFixStatus(combineSecurityStatuses(cveFixes.map(ticket => jiraSecurityStatusRecord[ticket] || null)), cveFixes.length == 0 ? 'no associated LPE tickets found' : null);
+        var securityRows = securityTokensList.map(token => {
+            var securityFixes = securityTokenToLPELookup[token] || [];
+            var securityFixVersions = new Set(securityFixes.map(ticket => Array.from(availableFixVersions[ticket] || [])).reduce((acc, next) => acc.concat(next), []));
+            var unknownReason = null;
+            if (securityFixes.length == 0) {
+                if (!(token in securityTokenToLPECache)) {
+                    unknownReason = 'could not search Jira for LSV tickets';
+                }
+                else if (isLSVToken(token) && !(token in lsvToCVECache)) {
+                    unknownReason = 'LSV ticket not found';
+                }
+                else {
+                    unknownReason = 'no associated LPE tickets found';
+                }
+            }
+            var fixStatus = getFixStatus(combineSecurityStatuses(securityFixes.map(ticket => jiraSecurityStatusRecord[ticket] || null)), unknownReason);
+            var fixListHTML = securityFixes.length == 0 ? "" : ("<br/>(" + securityFixes.map(fix => `<span class="bulk-search-ticket-name">${fix}</span>`).join(', ') + ")");
+            var cveListHTML = isLSVToken(token) ? getCVEListHTML(lsvToCVECache[token] || []) : '';
             return `
         <tr>
-          <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${cve}</span>${cveFixes.length == 0 ? "" : ("<br/>(" + cveFixes.map(fix => `<span class="bulk-search-ticket-name">${fix}</span>`).join(', ') + ")")}</td>
-          <td class="bulk-search-baselines">${getAvailableBaselinesHTML(cveFixes, cveFixVersions, projectVersions, fixStatus)}</td>
+          <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${token}</span>${fixListHTML}${cveListHTML}</td>
+          <td class="bulk-search-baselines">${getAvailableBaselinesHTML(securityFixes, securityFixVersions, projectVersions, fixStatus)}</td>
         </tr>
       `;
         });
-        var nonCVERows = nonCVETokensList.map(ticket => {
+        var fixRows = fixTokensList.map(ticket => {
             var fixStatus = getFixStatus(jiraSecurityStatusRecord[ticket] || null, null);
-            var cves = lpeToCVELookup[ticket] || [];
-            var cveSuffix = cves.length === 0 ? "" : `<br/><span style="font-weight: normal; font-size: 0.9em; color: #555;">(${cves.map(cve => `<span class="bulk-search-ticket-name">${cve}</span>`).join(', ')})</span>`;
+            var jiraStatus = jiraSecurityStatusRecord[ticket];
+            var cveSuffix = getCVEListHTML((jiraStatus && jiraStatus.cves) || []);
             return `
       <tr>
         <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${ticket}</span>${cveSuffix}</td>
@@ -4072,7 +4208,7 @@ function generateBulkSearchContentArea(request) {
           </tr>
         </thead>
         <tbody>
-          ${cveRows.concat(nonCVERows).join('')}
+          ${securityRows.concat(fixRows).join('')}
         </tbody>
       </table>
     `;

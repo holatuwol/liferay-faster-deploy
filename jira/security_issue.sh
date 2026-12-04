@@ -10,8 +10,3 @@ s3upload() {
 python security_issue_export.py
 python security_issue_synonyms.py
 python security_issue_fix_versions.py
-
-for file in security_issue_synonyms.ndjson; do
-	s3upload ${file}
-done
-
