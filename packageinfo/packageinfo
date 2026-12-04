@@ -54,7 +54,7 @@ bundleinfo() {
 
 				GIT_ID=$(grep -F 'artifact.git.id' modules/.releng/${folder}.properties | cut -d'=' -f 2)
 
-				if [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/ | grep '/packageinfo$')" ]; then
+				if has_commit ${GIT_ID} && [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/ | grep '/packageinfo$')" ]; then
 					BUNDLE_VERSION='release.dxp.api'
 				fi
 			else
@@ -92,21 +92,7 @@ bundleinfo() {
 			dirnames | sort -u > ${GIT_ROOT}/.redeploy/bundleinfo.txt
 	fi
 
-	if [ ! -d tools/sdk ]; then
-		fixbuildprops
-		ant setup-sdk
-	fi
-
-	local BASE_LP_VERSION=
-
-	if [ -f tools/sdk/build.properties ]; then
-		BASE_LP_VERSION=$(grep -F lp.version= tools/sdk/build.properties | cut -d'=' -f 2)
-	elif [ -f release.properties ]; then
-		BASE_LP_VERSION=$(grep -F lp.version= release.properties | cut -d'=' -f 2)
-	else
-		echo 'Unable to determine Liferay version'
-		return 1
-	fi
+	fixbuildprops
 
 	for folder in $(cat ${GIT_ROOT}/.redeploy/bundleinfo.txt); do
 		local BUNDLE_GROUP='com.liferay'
@@ -148,7 +134,7 @@ bundleinfo() {
 
 			GIT_ID=$(grep -F 'artifact.git.id' ${RELENG_PATH} | cut -d'=' -f 2)
 
-			if [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/main/resources/ | grep '/packageinfo$')" ]; then
+			if has_commit ${GIT_ID} && [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/main/resources/ | grep '/packageinfo$')" ]; then
 				BUNDLE_VERSION='release.dxp.api'
 			fi
 		elif [ -f $folder/bnd.bnd ]; then
@@ -176,6 +162,10 @@ bundleinfo() {
 }
 
 checkfile() {
+	if is_ignored_private_tag $1; then
+		return 1
+	fi
+
 	SCAN_FOLDER=
 
 	if [[ $1 == marketplace-* ]]; then
@@ -212,22 +202,27 @@ checkfile() {
 	fi
 
 	if [ "" == "$(git for-each-ref refs/tags/$1)" ] && [ "" == "$(git for-each-ref refs/heads/$1)" ]; then
-		if [[ $1 == fix-pack-* ]] || [[ $1 == marketplace-* ]] || [[ $1 == *-u* ]]; then
-			fetchtag liferay-portal-ee $1
-		else
-			fetchtag liferay-portal $1
-		fi
+		fetchtag $(tag_repository $1) $1
 
 		if [ "" == "$(git tag | grep -F "$1")" ]; then
 			return 1
 		fi
 	fi
 
+	if ! require_shallow_repo; then
+		return 1
+	fi
+
 	git clean -xdf -e "app.server.${USER}.properties" -e "build.${USER}.properties"
-	git reset --hard
+
+	if git rev-parse -q --verify HEAD > /dev/null; then
+		git reset --hard
+	fi
+
 	git checkout $1
 
 	mkdir -p ${GIT_ROOT}/.redeploy
+	fetch_releng_commits $1
 	touch ${GIT_ROOT}/.redeploy/$1
 	$(dirname $0)/../sourcetrie
 }
@@ -280,6 +275,20 @@ fixbuildprops() {
 	fi
 }
 
+# Adds the tag's JavaScript library versions to JSLIBRARY_JSON, but only for a
+# tag that was fetched in this run, since checkfile does not fetch tags whose
+# metadata has already been generated
+
+jsversions() {
+	if [ "" == "${JSLIBRARY_JSON}" ] || [ "" == "$(git tag -l "$1")" ]; then
+		return 0
+	fi
+
+	echo "Updating JavaScript library versions for $1: ${JSLIBRARY_JSON}"
+
+	python $(dirname ${BASH_SOURCE[0]})/jsversions.py "${JSLIBRARY_JSON}" $1
+}
+
 packageinfo() {
 	if ! checkfile $1 packageinfo; then
 		return 0
@@ -294,7 +303,7 @@ packageinfo() {
 	if [[ $1 != marketplace-* ]]; then
 		for folder in $(ls -1 . | sort -u); do
 			if [ -f $folder/bnd.bnd ]; then
-				find "$folder/src" -type f -printf '%h\n' | sort -u >> ${GIT_ROOT}/.redeploy/packageinfo.txt
+				git ls-files "$folder/src" | dirnames >> ${GIT_ROOT}/.redeploy/packageinfo.txt
 			fi
 		done
 	fi
@@ -317,8 +326,12 @@ packageinfo_compat() {
 		return 0
 	fi
 
+	if is_shallow_repo; then
+		echo "Skipping portal-compat packages, which require building modules/core/portal-compat from a full clone"
+		return 0
+	fi
+
 	fixbuildprops
-	ant setup-sdk
 
 	for file in $(git ls-files modules/core/portal-compat | grep -F imported-files.properties); do
 		folder=$(dirname $file)
@@ -401,12 +414,18 @@ packageinfo_release() {
 }
 
 packageinfo_tag() {
+	if is_ignored_private_tag ${1}; then
+		echo "Skipping ${1}, since private branches are only processed for 7.0 and 7.1"
+		return 0
+	fi
+
 	releng ${1}
 	bundleinfo ${1}
 	packageinfo ${1}
 	requireschema ${1}
 	dependencies ${1}
 	bootstrap ${1}
+	jsversions ${1}
 }
 
 releng() {
@@ -486,35 +505,154 @@ requireschema() {
 }
 
 fetchtag() {
+	if is_ignored_private_tag ${2}; then
+		echo "Not fetching ${2}, since private branches are only processed for 7.0 and 7.1"
+		return 1
+	fi
+
+	if ! require_shallow_repo; then
+		return 1
+	fi
+
 	local HAS_TAG=$(git tag | grep "^${2}$")
 
 	if [ "" != "${HAS_TAG}" ]; then
 		return
 	fi
 
-	git fetch --no-tags git@github.com:liferay/${1}.git tags/${2}:refs/tags/${2}
+	git fetch --depth 1 --filter=blob:none --no-tags git@github.com:liferay/${1}.git tags/${2}:refs/tags/${2}
+}
+
+# Tags are processed in a shallow repository, which holds only the commits and
+# folder listings of the tags that have been processed, plus the contents of the
+# files the scripts read (see SHALLOW_SPARSE_PATTERNS). Create one with
+# packageinfo_shallow_init.
+
+SHALLOW_SPARSE_PATTERNS='
+.lfrbuild-portal
+app.bnd
+app.properties
+artifact.properties
+bnd.bnd
+build.xml
+gulpfile.js
+imported-files.properties
+package.json
+packageinfo
+system.packages.extra.bnd
+**/portal-bootstrap/build.gradle
+/git-commit-portal
+/lib/*/dependencies.properties
+/modules/.releng/
+/release.properties
+'
+
+# Private branches are only processed for 7.0 (fix-pack-de-*-7010-private) and
+# 7.1 (fix-pack-dxp-*-7110-private), so ignore any private branch for a later
+# release rather than accidentally fetching, checking out or reporting on it
+
+is_ignored_private_tag() {
+	if [[ $1 != *-private* ]]; then
+		return 1
+	fi
+
+	if [[ $1 == *-7010-private ]] || [[ $1 == *-7110-private ]]; then
+		return 1
+	fi
+
+	return 0
+}
+
+is_shallow_repo() {
+	[ "true" == "$(git -C "${1:-.}" config --get packageinfo.shallow)" ]
+}
+
+# Processing a tag cleans, resets and checks out the repository, and fetching
+# into a full clone would make it shallow, so refuse any repository that was not
+# created by packageinfo_shallow_init
+
+require_shallow_repo() {
+	if is_shallow_repo; then
+		return 0
+	fi
+
+	echo "$(pwd) was not created by packageinfo_shallow_init, so it will not be used"
+	return 1
+}
+
+has_commit() {
+	# A missing commit in a partial clone would otherwise be fetched along with
+	# its entire history
+
+	GIT_NO_LAZY_FETCH=1 git cat-file -e "${1}^{commit}" 2> /dev/null
+}
+
+packageinfo_shallow_init() {
+	if [ -e "${1}/.git" ]; then
+		echo "${1} is already a git repository"
+		return 1
+	fi
+
+	mkdir -p "${1}"
+	git -C "${1}" init -q
+	git -C "${1}" config packageinfo.shallow true
+	echo "${SHALLOW_SPARSE_PATTERNS}" | sed '/^$/d' | git -C "${1}" sparse-checkout set --no-cone --stdin
+}
+
+tag_repository() {
+	if [[ $1 == fix-pack-* ]] || [[ $1 == marketplace-* ]] || [[ $1 == *-u* ]] || [[ $1 == *.q* ]]; then
+		echo liferay-portal-ee
+	else
+		echo liferay-portal
+	fi
+}
+
+fetch_releng_commits() {
+	local REPOSITORY_URL=git@github.com:liferay/$(tag_repository $1).git
+
+	(
+		git ls-files modules/.releng | grep '\.properties$' | xargs grep -h '^artifact.git.id=' | cut -d'=' -f 2
+
+		if [ -f git-commit-portal ]; then
+			cat git-commit-portal
+		fi
+	) | grep -o '^[0-9a-f]\{40\}' | sort -u | \
+		GIT_NO_LAZY_FETCH=1 git cat-file --batch-check='%(objectname) %(objecttype)' | \
+		grep ' missing$' | cut -d' ' -f 1 > ${GIT_ROOT}/.redeploy/releng_commits.txt
+
+	if [ ! -s ${GIT_ROOT}/.redeploy/releng_commits.txt ]; then
+		return 0
+	fi
+
+	echo "Fetching $(wc -l < ${GIT_ROOT}/.redeploy/releng_commits.txt) commits referenced by artifact.git.id for $1"
+
+	if git fetch -q --depth 1 --filter=blob:none --no-tags ${REPOSITORY_URL} $(cat ${GIT_ROOT}/.redeploy/releng_commits.txt); then
+		return 0
+	fi
+
+	# One commit that cannot be fetched fails the whole batch, so retry them
+	# individually
+
+	for commit in $(cat ${GIT_ROOT}/.redeploy/releng_commits.txt); do
+		git fetch -q --depth 1 --filter=blob:none --no-tags ${REPOSITORY_URL} ${commit} || echo "Unable to fetch ${commit}"
+	done
 }
 
 savetags() {
 	cat /dev/null > ${OUTPUT_FOLDER}/tags.txt
 
+	# Each tag is fetched in checkfile, and only if its metadata has not
+	# already been generated
+
 	git ls-remote -t git@github.com:liferay/liferay-portal.git | \
 		awk '{ print $2 }' | grep "/${1}.[0-9]*-ga[0-9]*$" | \
 		sort -V | cut -d'/' -f 3 | tee tags_tmp.txt
-
-	for tag in $(cat tags_tmp.txt); do
-		fetchtag liferay-portal ${tag}
-	done
 
 	cat tags_tmp.txt | tee -a ${OUTPUT_FOLDER}/tags.txt
 
 	git ls-remote -t git@github.com:liferay/liferay-portal-ee.git | \
 		awk '{ print $2 }' | grep "/fix-pack-.*-${2}[0-9][0-9]$" | \
 		sort -t'-' -nk4,5 | cut -d'/' -f 3 | tee tags_tmp.txt
-
-	for tag in $(cat tags_tmp.txt); do
-		fetchtag liferay-portal-ee ${tag}
-	done
 
 	cat tags_tmp.txt | tee -a ${OUTPUT_FOLDER}/tags.txt
 
@@ -527,10 +665,6 @@ savetags() {
 			awk '{ print $2 }' | grep "/[0-9][0-9]*.q[0-9][0-9]*.[0-9][0-9]*$" | \
 			sort -V | cut -d'/' -f 3 | tee -a tags_tmp.txt
 	fi
-
-	for tag in $(cat tags_tmp.txt); do
-		fetchtag liferay-portal-ee ${tag}
-	done
 
 	cat tags_tmp.txt | tee -a ${OUTPUT_FOLDER}/tags.txt
 
