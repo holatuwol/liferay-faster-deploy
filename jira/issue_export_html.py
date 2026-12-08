@@ -429,7 +429,7 @@ html_doc = f"""<!doctype html>
 
     tocRows.push(
       '<tr data-ticket="ticket-' + anchor + '" data-index="' + ticketIndex + '" data-created="' + (t.createdDate || "") + '" data-last-comment="' + (lastCommentMs || "") + '" data-comment-authors="' + commentAuthorsEscaped + '">' +
-        '<td data-sort="' + esc(key) + '"><a href="#" onclick="document.getElementById(\\'ticket-' + anchor + '\\').scrollIntoView(); return false;">' + esc(key) + "</a></td>" +
+        '<td data-sort="' + esc(key) + '"><a href="' + document.location.href.split('#')[0] + '#ticket-' + anchor + '" target="_self">' + esc(key) + "</a></td>" +
         '<td data-sort="' + esc(reporter) + '">' + reporter + '</td>' +
         "<td>" + summary + "</td>" +
         '<td data-sort="' + (t.createdDate || "") + '">' + esc(created) + "</td>" +
@@ -478,7 +478,7 @@ html_doc = f"""<!doctype html>
           (comments.length ? '<div class="comment-filter-bar chip-group">' + commentFilterChipsHtml + '</div>' : "") +
           '<div class="comments">' + commentHtml.join("") + "</div>" +
         "</details>" +
-        '<p class="back-to-top"><a href="#toc">&uarr; Back to table of contents</a></p>' +
+        '<p class="back-to-top"><a href="' + document.location.href.split('#')[0] + '#toc" target="_self">&uarr; Back to table of contents</a></p>' +
       "</section>"
     );
   }});
