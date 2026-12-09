@@ -292,7 +292,7 @@ tr.qa-analysis-unneeded {
 /* Available on Baselines: one line per release line, with a square for
    each patch level in it */
 .bulk-search-line {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   gap: 0.5em;
   margin: 0.15em 0;
@@ -304,10 +304,20 @@ tr.qa-analysis-unneeded {
   white-space: nowrap;
 }
 
+/* The squares never shrink to make room for the summary, so they wrap at the
+   same place (every 30 squares) and line up from row to row, no matter how
+   long the badge and text after them are */
 .bulk-search-squares {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   gap: 2px;
+  max-width: calc(30 * 12px - 2px);
+}
+
+.bulk-search-line-summary {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .bulk-search-square {
@@ -366,9 +376,29 @@ a.bulk-search-square:hover {
 /* Print view: the coverage squares (and their legend) don't print well, so
    leave them out, and keep the row and badge colors */
 @media print {
+  #_145_navAccountControls,
   .bulk-search-squares,
-  .bulk-search-legend {
+  .bulk-search-legend,
+  .bulk-search-print {
     display: none !important;
+  }
+
+  /* Don't append the URL after each link (Bootstrap's print styles) */
+  a[href]:after,
+  abbr[title]:after {
+    content: none !important;
+  }
+
+  /* When printing from the bulk search print link, only show the results:
+     hide everything that isn't the results or one of its ancestors */
+  body.bulk-search-printing .bulk-search-print-ancestor > :not(.bulk-search-print-ancestor):not(#bulk-search-results) {
+    display: none !important;
+  }
+
+  body.bulk-search-printing .bulk-search-print-ancestor {
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   .bulk-search-table .label,
@@ -3518,9 +3548,12 @@ function getAvailableBaselinesHTML(tokens, fixVersions, projectVersions, fixStat
         if (hotfixCount > 0) {
             summary.push(`<span class="bulk-search-line-count">${hotfixCount} of ${item.versions.length} with hotfixes</span>`);
         }
+        // When checking one release line, it's the only line, and the column
+        // header already names it.
+        var lineNameHTML = (fixStatus && fixStatus.prefix) ? '' : `<span class="bulk-search-line-name">${item.line}</span>`;
         return `
       <div class="bulk-search-line">
-        <span class="bulk-search-line-name">${item.line}</span>
+        ${lineNameHTML}
         <span class="bulk-search-squares">${squaresHTML}</span>
         <span class="bulk-search-line-summary">${summary.join(' ')}</span>
       </div>
@@ -4204,6 +4237,23 @@ function getBulkSearchRequestFromHash() {
         version: params.get('version'),
     };
 }
+// Prints only the bulk search results (the summary of tokens and the table),
+// leaving out the input fields and the rest of the page.
+function printBulkSearchResults() {
+    var ancestors = [];
+    for (var node = document.getElementById('bulk-search-results'); node && node.parentElement; node = node.parentElement) {
+        ancestors.push(node.parentElement);
+    }
+    var cleanup = function () {
+        document.body.classList.remove('bulk-search-printing');
+        ancestors.forEach(ancestor => ancestor.classList.remove('bulk-search-print-ancestor'));
+        window.removeEventListener('afterprint', cleanup);
+    };
+    ancestors.forEach(ancestor => ancestor.classList.add('bulk-search-print-ancestor'));
+    document.body.classList.add('bulk-search-printing');
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+}
 function generateBulkSearchContentArea(request) {
     var projectVersions = {};
     var lineVersions = {};
@@ -4435,6 +4485,7 @@ function generateBulkSearchContentArea(request) {
             ].join('');
         }
         bulkSearchResults.innerHTML = `
+      <div class="bulk-search-print"><a href="#" class="bulk-search-print-link">Print results</a></div>
       ${hotfixTokensHTML}
       ${getBulkSearchLegendHTML()}
       <table class="bulk-search-table">
@@ -4451,6 +4502,11 @@ function generateBulkSearchContentArea(request) {
         </tbody>
       </table>
     `;
+        var printLink = bulkSearchResults.querySelector('.bulk-search-print-link');
+        printLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            printBulkSearchResults();
+        });
         removeSpinner();
     });
     contentArea.style.display = 'block';
