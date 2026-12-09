@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           Patcher Read-Only Views Links
 // @namespace      holatuwol
-// @version        12.6
+// @version        12.7
 // @updateURL      https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @downloadURL    https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @match          https://patcher.liferay.com/group/guest/patching
@@ -241,6 +241,53 @@ tr.qa-analysis-unneeded {
 .bulk-search-table .label-danger { background-color: #d9534f; }
 .bulk-search-table .label-default { background-color: #777; }
 .bulk-search-table .label-success { background-color: #5cb85c; }
+.bulk-search-table .label-warning { background-color: #f0ad4e; }
+.bulk-search-table .label-conflict { background-color: #c0392b; }
+
+.bulk-search-requested {
+  white-space: nowrap;
+}
+
+.bulk-search-resolution {
+  white-space: nowrap;
+}
+
+/* The selected version already includes the fix, so the bulk hotfix
+   doesn't need it */
+.bulk-search-row-unneeded td {
+  background-color: #f7f7f7;
+  color: #999;
+  opacity: 0.6;
+}
+
+/* Patcher hit a conflict rebasing the fix onto the selected version */
+.bulk-search-row-conflict td {
+  background-color: #fcf0e4;
+}
+
+.bulk-search-row-unmatched td {
+  background-color: #fdf2f2;
+}
+
+.bulk-search-hotfix-tokens {
+  margin-top: 15px;
+}
+
+.bulk-search-hotfix-tokens-heading {
+  font-weight: bold;
+  margin-bottom: 3px;
+}
+
+.bulk-search-hotfix-tokens-list {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+.bulk-search-hotfix-tokens-none {
+  color: #999;
+  font-family: inherit;
+  font-style: italic;
+}
 
 /* Available on Baselines: one line per release line, with a square for
    each patch level in it */
@@ -314,6 +361,21 @@ a.bulk-search-square:hover {
   color: #777;
   font-size: smaller;
   white-space: nowrap;
+}
+
+/* Print view: the coverage squares (and their legend) don't print well, so
+   leave them out, and keep the row and badge colors */
+@media print {
+  .bulk-search-squares,
+  .bulk-search-legend {
+    display: none !important;
+  }
+
+  .bulk-search-table .label,
+  .bulk-search-table tr td {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
 
 /* Puts the fix versions or reason on its own line below the badge */
@@ -3054,8 +3116,34 @@ async function updatePreviousBuildsContent() {
 function isCMSVersion(version) {
     return version.toLowerCase().indexOf('-cms') != -1;
 }
+// The IDs of the product versions (such as DXP 7.4 or Quarterly Releases),
+// keyed by their text, which are read from the same page as the project
+// versions (see getProjectVersionsFromDOM).
+var productVersionIds = {};
+function getProductVersionsFromDOM(doc) {
+    var productVersionSelect = doc.querySelector('select[name="_1_WAR_osbpatcherportlet_patcherProductVersionId"]');
+    if (!productVersionSelect) {
+        return {};
+    }
+    return Array.from(productVersionSelect.options)
+        .filter(opt => opt.value && (opt.value != '0') && (opt.text || '').trim())
+        .reduce((acc, next) => {
+        acc[next.text.trim()] = next.value;
+        return acc;
+    }, {});
+}
+// Returns the ID of the product version that a release line's project
+// versions belong to: DXP 7.0 to DXP 7.4, or Quarterly Releases.
+function getProductVersionId(line) {
+    var productVersionText = /\.q[1-4]$/.test(line) ? 'Quarterly Releases' : 'DXP ' + line;
+    return productVersionIds[productVersionText] || '';
+}
 // Extract project version text directly from the select options
 function getProjectVersionsFromDOM(doc) {
+    var productVersions = getProductVersionsFromDOM(doc);
+    if (Object.keys(productVersions).length > 0) {
+        productVersionIds = productVersions;
+    }
     var projectVersionIdFilter = doc.getElementById('_1_WAR_osbpatcherportlet_patcherProjectVersionIdFilter');
     if (!projectVersionIdFilter) {
         return {};
@@ -3102,29 +3190,39 @@ function getProjectVersions() {
     });
     return projectVersionsPromise;
 }
+// Patcher fix statuses (the statusFilter of the fixes list)
+var FIX_STATUS_COMPLETE = '100';
+var FIX_STATUS_FAILED = '103';
+var FIX_STATUS_REBASE_CONFLICT = '111';
+// The project versions with a fix for each token, keyed by fix status and
+// then by token.
 var patcherFixVersionsCache = {};
-async function getPatcherFixVersionsPage(token, page) {
+function getPatcherFixVersionsStatusCache(status) {
+    return patcherFixVersionsCache[status] = patcherFixVersionsCache[status] || {};
+}
+async function getPatcherFixVersionsPage(token, page, status) {
     var params = new URLSearchParams();
     params.append('p_p_id', portletId);
     params.append('p_p_state', 'exclusive');
     params.append(ns + 'advancedSearch', 'true');
     params.append(ns + 'andOperator', 'true');
     params.append(ns + 'patcherFixName', token);
-    params.append(ns + 'statusFilter', '100');
+    params.append(ns + 'statusFilter', status);
     params.append(ns + 'delta', '200');
     params.set(ns + 'cur', String(page));
     return fetch('/group/guest/patching?' + params.toString());
 }
-async function getPatcherFixVersions(token, tokensSet) {
-    if (patcherFixVersionsCache[token]) {
+async function getPatcherFixVersions(token, tokensSet, status) {
+    var statusCache = getPatcherFixVersionsStatusCache(status);
+    if (statusCache[token]) {
         updateSpinner(1);
         return {
             token,
-            foundVersions: patcherFixVersionsCache[token],
+            foundVersions: statusCache[token],
         };
     }
     var parser = new DOMParser();
-    var response = await getPatcherFixVersionsPage(token, 1);
+    var response = await getPatcherFixVersionsPage(token, 1, status);
     var initialResponseDocument = parser.parseFromString(await response.text(), 'text/html');
     var lastButton = initialResponseDocument.querySelector('#' + ns + 'patcherFixsSearchContainerPageIteratorBottom ul.lfr-pagination-buttons li.last');
     var responseDocuments = [initialResponseDocument];
@@ -3132,7 +3230,7 @@ async function getPatcherFixVersions(token, tokensSet) {
         var lastLink = lastButton.querySelector('a');
         var lastURLParams = new URL(lastLink.href).searchParams;
         var pageCount = parseInt(lastURLParams.get(ns + 'cur') || '1');
-        var responseTexts = await Promise.all(Array.from({ length: pageCount - 1 }, (_, index) => getPatcherFixVersionsPage(token, index + 2).then(it => it.text())));
+        var responseTexts = await Promise.all(Array.from({ length: pageCount - 1 }, (_, index) => getPatcherFixVersionsPage(token, index + 2, status).then(it => it.text())));
         responseDocuments = responseDocuments.concat(responseTexts.map(it => parser.parseFromString(it, 'text/html')));
     }
     var foundVersions = responseDocuments.reduce((acc, next) => {
@@ -3156,7 +3254,7 @@ async function getPatcherFixVersions(token, tokensSet) {
         return acc.concat(newFoundVersions);
     }, []);
     var resultSet = new Set(foundVersions.filter(it => !isCMSVersion(it)));
-    patcherFixVersionsCache[token] = resultSet;
+    statusCache[token] = resultSet;
     updateSpinner(1);
     return {
         token,
@@ -3164,14 +3262,14 @@ async function getPatcherFixVersions(token, tokensSet) {
     };
 }
 // Helper: Modular fetch API call with URL-encoded body
-async function getAllPatcherFixVersions(tokensList, tokensSet) {
-    var fixVersionsList = await Promise.all(tokensList.map(token => getPatcherFixVersions(token, tokensSet)));
+async function getAllPatcherFixVersions(tokensList, tokensSet, status) {
+    var fixVersionsList = await Promise.all(tokensList.map(token => getPatcherFixVersions(token, tokensSet, status)));
     return fixVersionsList.reduce((acc, next) => {
         acc[next.token] = next.foundVersions;
         return acc;
     }, {});
 }
-function getPatcherPortalFixSearchURL(tokens, version, projectVersions) {
+function getPatcherPortalFixSearchURL(tokens, version, projectVersions, status = FIX_STATUS_COMPLETE) {
     if (!(version in projectVersions)) {
         return null;
     }
@@ -3181,7 +3279,7 @@ function getPatcherPortalFixSearchURL(tokens, version, projectVersions) {
     params.append(ns + 'advancedSearch', 'true');
     params.append(ns + 'andOperator', 'true');
     params.append(ns + 'patcherFixName', tokens.join(','));
-    params.append(ns + 'statusFilter', '100');
+    params.append(ns + 'statusFilter', status);
     params.append(ns + 'delta', '200');
     params.append(ns + 'patcherProjectVersionIdFilter', projectVersions[version]);
     return `/group/guest/patching?${params.toString()}`;
@@ -3311,26 +3409,6 @@ function getParsedFixVersions(jiraStatus) {
     }
     targets.sort(compareVersionLevels);
     return targets;
-}
-// Combines the statuses of every LPE ticket for a CVE: a release line has the
-// fix only once every one of them is fixed in it, so it is fixed in the latest
-// of their fix versions in that release line.
-function combineSecurityStatuses(statuses) {
-    if ((statuses.length == 0) || statuses.some(status => !status)) {
-        return null;
-    }
-    var lineFixes = statuses.map(status => {
-        var fixes = {};
-        for (var target of getParsedFixVersions(status)) {
-            fixes[target.line] = target;
-        }
-        return fixes;
-    });
-    var fixVersions = Object.keys(lineFixes[0])
-        .filter(line => lineFixes.every(fixes => line in fixes))
-        .map(line => lineFixes.map(fixes => fixes[line]).sort(compareVersionLevels).pop())
-        .map(target => target.original);
-    return { fixVersions: fixVersions };
 }
 // Returns HTML showing which baselines have the fix: one line per release line
 // that has a hotfix for it, with a small square for each patch level in that
@@ -3985,6 +4063,124 @@ function getCVEListHTML(cves) {
     }
     return `<br/><span style="font-weight: normal; font-size: 0.9em; color: #555;">(${cves.map(cve => `<span class="bulk-search-ticket-name">${cve}</span>`).join(', ')})</span>`;
 }
+function escapeHTML(text) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function getCreateFixURL(fixName, productVersionId, projectVersionId) {
+    var params = new URLSearchParams();
+    params.append(ns + 'patcherFixName', fixName);
+    params.append(ns + 'patcherProductVersionId', productVersionId);
+    params.append(ns + 'patcherProjectVersionId', projectVersionId);
+    return 'https://patcher.liferay.com/group/guest/patching/-/osb_patcher/fixes/create?' + params.toString();
+}
+// Decides what a bulk hotfix for the selected version needs for a Patcher
+// token: nothing if the selected version already includes the fix, the
+// existing hotfix if there is one for the selected version, the fix that hit
+// a conflict when Patcher rebased it onto the selected version, the fix that
+// Patcher failed to add automatically to the selected version (so creating a
+// fix won't work either), a rebase of a hotfix for an earlier patch level in
+// the same release line, or else a new fix.
+function getHotfixResolution(patcherToken, jiraStatus, fixVersions, rebaseConflictVersions, failedVersions, selectedVersion, projectVersions) {
+    var selectedLevel = parseVersionLevel(selectedVersion);
+    var lineFixes = getParsedFixVersions(jiraStatus).filter(t => t.line == selectedLevel.line);
+    var lineFix = (lineFixes.length > 0) ? lineFixes[lineFixes.length - 1] : null;
+    if (lineFix && (selectedLevel.level >= lineFix.level)) {
+        return {
+            type: 'unneeded',
+            html: getStatusBadgeHTML('label-default', 'Unneeded', 'fixed in ' + getFixVersionHTML(lineFix)),
+        };
+    }
+    if (fixVersions.has(selectedVersion)) {
+        var url = getPatcherPortalFixSearchURL([patcherToken], selectedVersion, projectVersions);
+        var link = url ? `<a href="${url}" target="_blank">${escapeHTML(selectedVersion)}</a>` : escapeHTML(selectedVersion);
+        return {
+            type: 'available',
+            html: getStatusBadgeHTML('label-success', 'Available', 'hotfix for ' + link),
+        };
+    }
+    if (rebaseConflictVersions.has(selectedVersion)) {
+        var url = getPatcherPortalFixSearchURL([patcherToken], selectedVersion, projectVersions, FIX_STATUS_REBASE_CONFLICT);
+        var link = url ? `<a href="${url}" target="_blank">${escapeHTML(selectedVersion)}</a>` : escapeHTML(selectedVersion);
+        return {
+            type: 'rebase-conflict',
+            html: getStatusBadgeHTML('label-conflict', 'Rebase conflict', 'conflict rebasing onto ' + link),
+        };
+    }
+    if (failedVersions.has(selectedVersion)) {
+        var url = getPatcherPortalFixSearchURL([patcherToken], selectedVersion, projectVersions, FIX_STATUS_FAILED);
+        var link = url ? `<a href="${url}" target="_blank">${escapeHTML(selectedVersion)}</a>` : escapeHTML(selectedVersion);
+        return {
+            type: 'failed',
+            html: getStatusBadgeHTML('label-conflict', 'Failed', 'auto-add failed on ' + link),
+        };
+    }
+    var earlierVersions = Array.from(fixVersions).filter(version => {
+        var level = parseVersionLevel(version);
+        return !!level && (level.line == selectedLevel.line) && (level.level < selectedLevel.level);
+    }).sort(compareProjectVersionNames);
+    if (earlierVersions.length > 0) {
+        var latestVersion = earlierVersions[earlierVersions.length - 1];
+        var url = getPatcherPortalFixSearchURL([patcherToken], latestVersion, projectVersions);
+        var link = url ? `<a href="${url}" target="_blank">${escapeHTML(latestVersion)}</a>` : escapeHTML(latestVersion);
+        return {
+            type: 'rebase',
+            html: getStatusBadgeHTML('label-warning', 'Rebase', 'hotfix for ' + link),
+        };
+    }
+    var createURL = getCreateFixURL(patcherToken, getProductVersionId(selectedLevel.line), projectVersions[selectedVersion] || '');
+    return {
+        type: 'create',
+        html: `<a class="btn btn-default btn-small bulk-search-create-fix" href="${escapeHTML(createURL)}" target="_blank">Create Fix</a>`,
+    };
+}
+function getRequestedTokensHTML(userTokens) {
+    return userTokens.map(token => {
+        var cves = isLSVToken(token) ? getCVEListHTML(lsvToCVECache[token] || []) : '';
+        return `<div><span class="bulk-search-ticket-name">${escapeHTML(token)}</span>${cves}</div>`;
+    }).join('');
+}
+// Orders tickets by project key and then by number, so that LPE-2 comes
+// before LPE-10, and LPS-1 comes before LPSA-1.
+function compareTicketKeys(a, b) {
+    var aIndex = a.lastIndexOf('-');
+    var bIndex = b.lastIndexOf('-');
+    var aProject = (aIndex == -1) ? a : a.substring(0, aIndex);
+    var bProject = (bIndex == -1) ? b : b.substring(0, bIndex);
+    if (aProject != bProject) {
+        return aProject < bProject ? -1 : 1;
+    }
+    return compareTicketNames(a, b);
+}
+// A section listing the Patcher tokens in one group of the bulk hotfix, as a
+// comma-delimited list that can be copied into a build.
+function getHotfixTokensSectionHTML(heading, tokens) {
+    var tokensHTML = (tokens.length == 0) ?
+        '<span class="bulk-search-hotfix-tokens-none">none</span>' :
+        escapeHTML(tokens.slice().sort(compareTicketKeys).join(','));
+    return `
+    <div class="bulk-search-hotfix-tokens">
+      <div class="bulk-search-hotfix-tokens-heading">${heading} (${tokens.length}):</div>
+      <div class="bulk-search-hotfix-tokens-list">${tokensHTML}</div>
+    </div>
+  `;
+}
+function getUnmatchedReason(token) {
+    if (!(token in securityTokenToLPECache)) {
+        return 'could not search Jira for LSV tickets';
+    }
+    if (isLSVToken(token) && !(token in lsvToCVECache)) {
+        return 'LSV ticket not found';
+    }
+    return 'no associated LPE tickets found';
+}
+function getUnmatchedRowHTML(token, reason, isVersionSelected) {
+    return `
+    <tr class="bulk-search-row-unmatched">
+      <td class="bulk-search-requested">${getRequestedTokensHTML([token])}</td>
+      <td class="bulk-search-ticket" colspan="${isVersionSelected ? 3 : 2}">${getStatusBadgeHTML('label-danger', 'No match', 'no Patcher tokens found: ' + reason)}</td>
+    </tr>
+  `;
+}
 function getBulkSearchURL(tokens, version) {
     var params = new URLSearchParams();
     params.set('tokens', tokens.join(','));
@@ -4124,6 +4320,7 @@ function generateBulkSearchContentArea(request) {
         var rawText = tokenListInput.value;
         var tokensSet = new Set(rawText.split(/[\n,]+/).map(t => t.trim()).filter(Boolean));
         var tokensList = Array.from(tokensSet);
+        var userTokensList = tokensList;
         var securityTokensList = tokensList.filter(isSecurityToken);
         var fixTokensList = tokensList.filter(it => !isSecurityToken(it));
         var securityTokenToLPELookup = await getSecurityTokenToLPELookup(securityTokensList);
@@ -4134,14 +4331,23 @@ function generateBulkSearchContentArea(request) {
         }
         var selectedPrefix = prefixSelect.value;
         var selectedVersion = versionSelect.value;
+        var isVersionSelected = !!selectedPrefix && (selectedVersion !== 'All');
         // Changing the options re-runs the search, but everything we already
         // fetched is cached, so only show the spinner if we fetch something new.
+        // The fixes with rebase conflicts only matter for a selected version.
+        var fixStatuses = isVersionSelected ? [FIX_STATUS_COMPLETE, FIX_STATUS_REBASE_CONFLICT, FIX_STATUS_FAILED] : [FIX_STATUS_COMPLETE];
         var needsJira = !(getJiraSecurityStatusCacheKey(tokensList) in jiraSecurityStatusCache);
-        var uncachedCount = tokensList.filter(token => !patcherFixVersionsCache[token]).length + (needsJira ? 2 : 0);
+        var uncachedCount = fixStatuses
+            .map(status => tokensList.filter(token => !getPatcherFixVersionsStatusCache(status)[token]).length)
+            .reduce((acc, next) => acc + next, 0) + (needsJira ? 2 : 0);
         if (uncachedCount > 0) {
-            addSpinner(tokensList.length + (needsJira ? 2 : 0));
+            addSpinner(tokensList.length * fixStatuses.length + (needsJira ? 2 : 0));
         }
-        var availableFixVersions = await getAllPatcherFixVersions(tokensList, tokensSet);
+        var availableFixVersions = await getAllPatcherFixVersions(tokensList, tokensSet, FIX_STATUS_COMPLETE);
+        var rebaseConflictFixVersions = isVersionSelected ?
+            await getAllPatcherFixVersions(tokensList, tokensSet, FIX_STATUS_REBASE_CONFLICT) : {};
+        var failedFixVersions = isVersionSelected ?
+            await getAllPatcherFixVersions(tokensList, tokensSet, FIX_STATUS_FAILED) : {};
         var jiraSecurityStatusRecord = {};
         if (needsJira) {
             updateSpinner(1);
@@ -4150,65 +4356,98 @@ function generateBulkSearchContentArea(request) {
         if (needsJira) {
             updateSpinner(1);
         }
-        var getFixStatus = function (jiraStatus, unknownReason) {
-            return {
+        // One row for each Patcher token (the token itself, or the LPE tickets
+        // for a CVE or LSV ticket), along with the tokens that were entered for
+        // it, in the order that they were entered.
+        var patcherRows = [];
+        var patcherRowsByToken = {};
+        var unmatchedRows = [];
+        var addPatcherRow = function (patcherToken, userToken) {
+            var row = patcherRowsByToken[patcherToken];
+            if (!row) {
+                row = patcherRowsByToken[patcherToken] = { patcherToken: patcherToken, userTokens: [] };
+                patcherRows.push(row);
+            }
+            if (row.userTokens.indexOf(userToken) == -1) {
+                row.userTokens.push(userToken);
+            }
+        };
+        for (var userToken of userTokensList) {
+            if (!isSecurityToken(userToken)) {
+                addPatcherRow(userToken, userToken);
+                continue;
+            }
+            var securityFixes = securityTokenToLPELookup[userToken] || [];
+            if (securityFixes.length == 0) {
+                unmatchedRows.push(getUnmatchedRowHTML(userToken, getUnmatchedReason(userToken), isVersionSelected));
+            }
+            for (var lpeKey of securityFixes) {
+                addPatcherRow(lpeKey, userToken);
+            }
+        }
+        var hotfixTokens = [];
+        var rebaseConflictTokens = [];
+        var createFixTokens = [];
+        var rowsHTML = patcherRows.map(row => {
+            var patcherToken = row.patcherToken;
+            var jiraStatus = jiraSecurityStatusRecord[patcherToken] || null;
+            var fixVersions = availableFixVersions[patcherToken] || new Set();
+            var fixStatus = {
                 prefix: selectedPrefix,
                 selectedVersion: selectedPrefix ? selectedVersion : 'All',
                 jiraStatus: jiraStatus,
-                unknownReason: unknownReason,
+                unknownReason: null,
             };
-        };
-        var securityRows = securityTokensList.map(token => {
-            var securityFixes = securityTokenToLPELookup[token] || [];
-            var securityFixVersions = new Set(securityFixes.map(ticket => Array.from(availableFixVersions[ticket] || [])).reduce((acc, next) => acc.concat(next), []));
-            var unknownReason = null;
-            if (securityFixes.length == 0) {
-                if (!(token in securityTokenToLPECache)) {
-                    unknownReason = 'could not search Jira for LSV tickets';
-                }
-                else if (isLSVToken(token) && !(token in lsvToCVECache)) {
-                    unknownReason = 'LSV ticket not found';
-                }
-                else {
-                    unknownReason = 'no associated LPE tickets found';
-                }
+            var resolution = isVersionSelected ? getHotfixResolution(patcherToken, jiraStatus, fixVersions, rebaseConflictFixVersions[patcherToken] || new Set(), failedFixVersions[patcherToken] || new Set(), selectedVersion, projectVersions) : null;
+            if (resolution && ((resolution.type == 'available') || (resolution.type == 'rebase')) && (hotfixTokens.indexOf(patcherToken) == -1)) {
+                hotfixTokens.push(patcherToken);
             }
-            var fixStatus = getFixStatus(combineSecurityStatuses(securityFixes.map(ticket => jiraSecurityStatusRecord[ticket] || null)), unknownReason);
-            var fixListHTML = securityFixes.length == 0 ? "" : ("<br/>(" + securityFixes.map(fix => `<span class="bulk-search-ticket-name">${fix}</span>`).join(', ') + ")");
-            var cveListHTML = isLSVToken(token) ? getCVEListHTML(lsvToCVECache[token] || []) : '';
+            if (resolution && ((resolution.type == 'rebase-conflict') || (resolution.type == 'failed')) && (rebaseConflictTokens.indexOf(patcherToken) == -1)) {
+                rebaseConflictTokens.push(patcherToken);
+            }
+            if (resolution && (resolution.type == 'create') && (createFixTokens.indexOf(patcherToken) == -1)) {
+                createFixTokens.push(patcherToken);
+            }
+            var noFixesHTML = (fixVersions.size == 0) ? '<span class="bulk-search-status-text">no fixes in Patcher</span>' : '';
+            var cveSuffix = getCVEListHTML((jiraStatus && jiraStatus.cves) || []);
+            var rowClass = !resolution ? '' :
+                (resolution.type == 'unneeded') ? ' class="bulk-search-row-unneeded"' :
+                    ((resolution.type == 'rebase-conflict') || (resolution.type == 'failed')) ? ' class="bulk-search-row-conflict"' : '';
             return `
-        <tr>
-          <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${token}</span>${fixListHTML}${cveListHTML}</td>
-          <td class="bulk-search-baselines">${getAvailableBaselinesHTML(securityFixes, securityFixVersions, projectVersions, fixStatus)}</td>
+        <tr${rowClass}>
+          <td class="bulk-search-requested">${getRequestedTokensHTML(row.userTokens)}</td>
+          <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${escapeHTML(patcherToken)}</span>${cveSuffix}${noFixesHTML}</td>
+          <td class="bulk-search-baselines">${getAvailableBaselinesHTML([patcherToken], fixVersions, projectVersions, fixStatus)}</td>
+          ${resolution ? `<td class="bulk-search-resolution">${resolution.html}</td>` : ''}
         </tr>
       `;
-        });
-        var fixRows = fixTokensList.map(ticket => {
-            var fixStatus = getFixStatus(jiraSecurityStatusRecord[ticket] || null, null);
-            var jiraStatus = jiraSecurityStatusRecord[ticket];
-            var cveSuffix = getCVEListHTML((jiraStatus && jiraStatus.cves) || []);
-            return `
-      <tr>
-        <td class="bulk-search-ticket"><span class="bulk-search-ticket-name">${ticket}</span>${cveSuffix}</td>
-        <td class="bulk-search-baselines">${getAvailableBaselinesHTML([ticket], availableFixVersions[ticket], projectVersions, fixStatus)}</td>
-      </tr>
-    `;
         });
         var baselinesHeader = 'Available on Baselines';
         if (selectedPrefix) {
             baselinesHeader += selectedVersion === 'All' ? ` (checking ${selectedPrefix})` : ` (checking ${selectedVersion})`;
         }
+        var hotfixTokensHTML = '';
+        if (isVersionSelected) {
+            hotfixTokensHTML = [
+                getHotfixTokensSectionHTML('Tickets that we included in the new build without a rebase conflict', hotfixTokens),
+                getHotfixTokensSectionHTML('Tickets where the fixes on an earlier baseline failed to auto-rebase', rebaseConflictTokens),
+                getHotfixTokensSectionHTML('Tickets not yet available on a baseline we can have patcher auto-rebase', createFixTokens),
+            ].join('');
+        }
         bulkSearchResults.innerHTML = `
+      ${hotfixTokensHTML}
       ${getBulkSearchLegendHTML()}
       <table class="bulk-search-table">
         <thead>
           <tr>
-            <th class="bulk-search-ticket">Ticket</th>
+            <th class="bulk-search-requested">Requested</th>
+            <th class="bulk-search-ticket">Patcher Token</th>
             <th class="bulk-search-baselines">${baselinesHeader}</th>
+            ${isVersionSelected ? `<th class="bulk-search-resolution">Hotfix for ${escapeHTML(selectedVersion)}</th>` : ''}
           </tr>
         </thead>
         <tbody>
-          ${securityRows.concat(fixRows).join('')}
+          ${unmatchedRows.concat(rowsHTML).join('')}
         </tbody>
       </table>
     `;
