@@ -716,6 +716,34 @@ def get_affects_version_gaps(precomputed):
 
 _PRECOMPUTED_DATA = None
 
+# Fix versions added by hand to each ticket, for fixes that are not recorded in
+# Jira. LPE-18265's 7.4.13-u120 is also the recorded 7.4 fix that bounds the
+# quarterly lines it affects (otherwise only its 7.4.X EE is known).
+
+EXTRA_FIX_VERSIONS = {
+    'LPE-15748': ['7.0.10-de32'],
+    'LPE-18265': ['7.4.13-u120'],
+    'LPE-18298': ['2024.q1.21'],
+    'LPE-18427': ['2026.q1.0'],
+}
+
+# Affects versions added by hand to each ticket, for affected versions that are
+# not recorded in Jira and that are not inferred from its 7.4.13 updates
+
+EXTRA_AFFECTS_VERSIONS = {
+    'LPE-18800': ['6.1.10', '6.1.20', '6.1.30'],
+    'LPE-19097': ['2025.q4', '2026.q1', '2026.q2', '2026.q3', '2026.q4'],
+}
+
+# Groups of tickets that are duplicates of each other (such as two LPEs that
+# upgrade the same dependency), whose fix versions and affects versions are
+# shared, for duplicates that are not recorded in Jira
+
+DUPLICATE_TICKETS = [
+    ['LPE-18082', 'LPE-18094'],
+    ['LPE-18388', 'LPE-18421'],
+]
+
 # Every cached Jira issue by key (filled by get_precomputed_data), for following issue links
 _EXPORTED_ISSUES = {}
 
@@ -755,9 +783,9 @@ def get_precomputed_data():
         print(f"Error loading JSON cache files: {e}", file=sys.stderr)
         sys.exit(1)
 
-    with open('security_issue_extra_fix_versions.json','rt', encoding='utf-8') as f:
-        extra_fix_versions = json.loads(f.read())
-        
+    extra_fix_versions = {key: list(versions) for key, versions in EXTRA_FIX_VERSIONS.items()}
+
+
     releases_prod_dir = os.path.join(script_dir, 'releases.production')
     if os.path.exists(releases_prod_dir):
         for fname in os.listdir(releases_prod_dir):
@@ -774,21 +802,7 @@ def get_precomputed_data():
                     except Exception as e:
                         print(f"Error loading {fname}: {e}", file=sys.stderr)
         
-    try:
-        with open('security_issue_extra_affects_versions.json','rt', encoding='utf-8') as f:
-            extra_affects_versions = json.loads(f.read())
-    except FileNotFoundError:
-        extra_affects_versions = {}
-
-    # Groups of tickets that are duplicates of each other (such as two LPEs that
-    # upgrade the same dependency), whose fix versions and affects versions are
-    # shared, for duplicates that are not recorded in Jira
-
-    try:
-        with open('security_issue_duplicate_tickets.json','rt', encoding='utf-8') as f:
-            duplicate_tickets = json.loads(f.read())
-    except FileNotFoundError:
-        duplicate_tickets = []
+    extra_affects_versions = EXTRA_AFFECTS_VERSIONS
 
     # Combine into a single lookup index
     issues_all = {}
@@ -1012,7 +1026,7 @@ def get_precomputed_data():
             'x_line_fix_versions': sorted(fix_versions - recorded_fix_versions),
         }
 
-    apply_duplicate_tickets(precomputed, duplicate_tickets)
+    apply_duplicate_tickets(precomputed, DUPLICATE_TICKETS)
 
     _PRECOMPUTED_DATA = precomputed
     return _PRECOMPUTED_DATA
@@ -1029,7 +1043,7 @@ def apply_duplicate_tickets(precomputed, duplicate_tickets):
         missing_keys = [key for key in group_keys if key not in precomputed]
 
         if missing_keys:
-            print('security_issue_duplicate_tickets.json: ignoring tickets that were not evaluated:', ', '.join(missing_keys), file=sys.stderr)
+            print('DUPLICATE_TICKETS: ignoring tickets that were not evaluated:', ', '.join(missing_keys), file=sys.stderr)
 
         keys = [key for key in group_keys if key in precomputed]
 
@@ -1168,6 +1182,51 @@ def get_insufficient_tickets(resolving_key, other_keys, issues):
                 insufficient.add(linked_key)
 
     return sorted(insufficient, key=lambda k: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', k)])
+
+def get_dev_tickets_without_lpe(precomputed, lsv_issues, lsv_tickets, issues):
+    """
+    Returns the LPS, LPSA, LPD and COMMERCE tickets linked directly to an LSV
+    that are not linked to any LPE, since their fix versions are only used when
+    the LSV has no path to an LPE at all. Returns LSV -> ticket -> the ticket's
+    own fix versions, and missing_fix_versions: the fix versions on release
+    lines that none of the LSV's evaluated tickets fix. A 7.4.13 update fix
+    counts as a fix in the quarterly lines based on it, as in
+    get_fix_versions_by_line. LSVs and tickets are sorted by number.
+    """
+    natural_key = lambda k: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', k)]
+
+    report = {}
+
+    for lsv_key in sorted(lsv_issues.keys(), key=natural_key):
+        ticket_keys = [
+            linked_key for linked_key in get_linked_keys(lsv_issues[lsv_key])
+                if linked_key.startswith(DEV_TICKET_PREFIXES) and
+                    not any(key.startswith('LPE-') for key in get_linked_keys(issues.get(linked_key)))
+        ]
+
+        if not ticket_keys:
+            continue
+
+        lsv_fix_versions = set()
+
+        for key in lsv_tickets.get(lsv_key, []):
+            if key in precomputed:
+                lsv_fix_versions.update(precomputed[key]['fix_versions'])
+
+        fixed_lines = get_fix_versions_by_line(lsv_fix_versions, include_quarterly_from_74=True)
+
+        report[lsv_key] = {}
+
+        for ticket_key in sorted(ticket_keys, key=natural_key):
+            fix_versions = get_issue_fix_versions(issues.get(ticket_key) or {})
+
+            report[lsv_key][ticket_key] = {
+                'fix_versions': sorted(fix_versions, key=get_version_rank),
+                'missing_fix_versions': sorted(
+                    [fv for fv in fix_versions if parse_product_line(fv) not in fixed_lines], key=get_version_rank),
+            }
+
+    return report
 
 def get_lsv_resolving_tickets(precomputed, lsv_issues, lsv_tickets, issues=None):
     """
@@ -1424,10 +1483,10 @@ def main():
             f.write(json.dumps(lsv_tickets, option=json.OPT_INDENT_2))
 
         # The fix versions of each ticket linked to an LSV across every release
-        # line (including security_issue_extra_fix_versions.json), since the
-        # per-version output only lists the fix versions on the release's own
-        # line, and an LSV that is never fixed on a line (such as 2025.q3) can
-        # still point to the release on another line that fixes it
+        # line (including EXTRA_FIX_VERSIONS), since the per-version output only
+        # lists the fix versions on the release's own line, and an LSV that is
+        # never fixed on a line (such as 2025.q3) can still point to the release
+        # on another line that fixes it
 
         lsv_ticket_keys = sorted({key for keys in lsv_tickets.values() for key in keys}, key=lambda k: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', k)])
 
@@ -1445,6 +1504,12 @@ def main():
 
         with open('security_issue_lsv_resolving_tickets.json', 'wb') as f:
             f.write(json.dumps(get_lsv_resolving_tickets(precomputed, lsv_issues, lsv_tickets, _EXPORTED_ISSUES), option=json.OPT_INDENT_2))
+
+        # The development tickets linked directly to an LSV that have no LPE,
+        # so that fixes recorded only on them can be checked manually
+
+        with open('security_issue_lsv_without_lpe.json', 'wb') as f:
+            f.write(json.dumps(get_dev_tickets_without_lpe(precomputed, lsv_issues, lsv_tickets, _EXPORTED_ISSUES), option=json.OPT_INDENT_2))
 
 if __name__ == '__main__':
     main()

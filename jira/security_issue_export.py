@@ -142,7 +142,41 @@ def export_jira_issues(target_date, target_tz):
     if linked_lpe_keys:
         get_issues_by_key('LPE', issue_link_keys['LPE'] + linked_lpe_keys, target_date, target_tz)
 
-    get_issues_by_key('LSV', issue_link_keys['LSV'], target_date, target_tz)
+    lsv_issues = get_issues_by_key('LSV', issue_link_keys['LSV'], target_date, target_tz)
+
+    # An LSV can link to a dev ticket that the queries above miss, since it is
+    # not tagged as a security vulnerability, so also export the dev tickets
+    # that the LSVs link to, and the LPEs that those dev tickets link to, so
+    # that security_issue_fix_versions.py can tell which of them have no LPE
+
+    lsv_link_keys = defaultdict(list)
+
+    process_issue_links(lsv_issues, lsv_link_keys)
+
+    dev_link_keys = defaultdict(list)
+
+    for project in ['LPS', 'LPSA', 'LPD', 'COMMERCE']:
+        file_path = f'security_issue_export/{project}.json'
+
+        with open(file_path, 'rt') as f:
+            exported_keys = set(json.loads(f.read()).keys())
+
+        missing_keys = [key for key in lsv_link_keys[project] if key not in exported_keys]
+
+        if not missing_keys:
+            continue
+
+        dev_issues = get_issues_by_key(project, missing_keys, target_date, target_tz)
+
+        process_issue_links({key: dev_issues[key] for key in missing_keys if key in dev_issues}, dev_link_keys)
+
+    with open('security_issue_export/LPE.json', 'rt') as f:
+        exported_lpe_keys = set(json.loads(f.read()).keys())
+
+    missing_lpe_keys = [key for key in dev_link_keys['LPE'] if key not in exported_lpe_keys]
+
+    if missing_lpe_keys:
+        get_issues_by_key('LPE', missing_lpe_keys, target_date, target_tz)
 
 def check_missing_lsvs(target_date, target_tz):
     global common_lsv_jql

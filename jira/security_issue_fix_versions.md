@@ -43,9 +43,9 @@ Afterwards, `check_missing_lsvs` prints LSV issues that have a CVE but never mad
 ### Inputs besides the Jira caches
 
 - `releases.json`: the list of known releases. Release names are matched against it.
-- `security_issue_extra_fix_versions.json`: extra fix versions for each ticket, added by hand.
+- `EXTRA_FIX_VERSIONS` in `security_issue_fix_versions.py`: extra fix versions for each ticket, added by hand.
 - `releases.production/<version>.keys.json.gz`: gzipped lists of tickets shipped in a 6.1, 6.2, 7.0 or 7.1 release. Each ticket listed is given that release as an extra fix version.
-- `security_issue_extra_affects_versions.json`: extra affects versions for each ticket, added by hand. This file is optional.
+- `EXTRA_AFFECTS_VERSIONS` in `security_issue_fix_versions.py`: extra affects versions for each ticket, added by hand.
 
 ### Reading the fix versions of a single Jira issue
 
@@ -98,7 +98,7 @@ If an affects version is a milestone, alpha or beta of the 7.0 to 7.4 lines, and
 
 ### Adding the manual entries
 
-Next, the entries from `security_issue_extra_fix_versions.json` and `releases.production` are added to the fix versions. The entries from `security_issue_extra_affects_versions.json` are added to the affects versions. These entries are added as written and aren't normalized.
+Next, the entries from `EXTRA_FIX_VERSIONS` and `releases.production` are added to the fix versions. The entries from `EXTRA_AFFECTS_VERSIONS` are added to the affects versions. These entries are added as written and aren't normalized.
 
 ### Quarterly lines inferred from 7.4.13 updates
 
@@ -110,7 +110,7 @@ Affects versions usually only list the releases that will be patched, so they of
   - If the only quarterly line is a non-LTS line, or the only quarterly lines are a non-LTS line and the LTS line right after it, the issue is assumed to have been introduced in the non-LTS line. The first affected update is that line's baseline. For example, LPE-18532 lists `DXP 2025.Q4` and `DXP 2026.Q1` and is fixed in `7.4.13-u149`, so it affects 2025.Q4 and 2026.Q1 but not 2025.Q3 or earlier.
   - Otherwise, an LTS line that is older than the oldest named line and isn't named itself is taken as unaffected, because LTS lines are still patched and so would have been named. The first affected update is the baseline of the line right after the newest such LTS line. For example, a ticket that lists `DXP 2025.Q2` and `DXP 2025.Q3` skips 2025.Q1 and 2024.Q1, so the first affected update is `7.4.13-u135` (2025.Q2). Unnamed non-LTS lines say nothing, since they may just no longer be patched.
   - If no older LTS line is skipped, every 7.4.13 update since GA1 is assumed to be affected. For example, LPE-18017 lists `DXP 2024.Q1`, and 2023.Q3 and 2023.Q4 are still affected.
-- The fix is the earliest 7.4 fix version. Without one, the issue is assumed to be unfixed on every later line. The latest 7.4 release assumed for a `.x` fix version (such as `7.4.X EE`) doesn't count as a 7.4 fix version here, unless `security_issue_extra_fix_versions.json` names it. Otherwise LPE-18265, with `7.4.X EE` and `2024.Q1.19`, would affect every quarterly line based on an update before `7.4.13-u155`.
+- The fix is the earliest 7.4 fix version. Without one, the issue is assumed to be unfixed on every later line. The latest 7.4 release assumed for a `.x` fix version (such as `7.4.X EE`) doesn't count as a 7.4 fix version here, unless `EXTRA_FIX_VERSIONS` names it. Otherwise LPE-18265, with `7.4.X EE` and `2024.Q1.19`, would affect every quarterly line based on an update before `7.4.13-u155`.
 - Every quarterly line whose baseline is at or after the first affected update and before the fix is added as an affects version, such as `DXP 2025.Q3`, unless the affects versions already name that line. The added lines are kept in `baseline_affects_versions`.
 
 A quarterly line with a fix version of its own is still decided by that fix (Stage 3). The added lines don't stop a ticket from counting as `master_only`. For a 7.4 target, nothing changes: a 7.4 fix version already makes every earlier 7.4.13 update affected.
@@ -169,7 +169,7 @@ When a ticket affects the target, it's written under its severity group, with it
   `{"key": "<release>", "value": {"sev-1": {"<ticket>": [<fixes>]}, "sev-2": {...}, "sev-3": {...}, "unknown": {...}}}`
   Tickets are sorted in natural order.
 - **`security_issue_empty_fix_versions.json`** lists, for each product line and severity, the tickets with an empty fix list. Only the first release of each product line in `releases.json` is used for this.
-- **`security_issue_affects_master_only.json`** lists the tickets that are assumed to affect every release only because `Master` is their only affects version. For each ticket it gives the severity group, the affects versions and the linked LSV keys. Use it to check these tickets by hand. If a ticket only affected the latest release, add its real affects versions or fix versions in Jira, or in `security_issue_extra_affects_versions.json` or `security_issue_extra_fix_versions.json`. It then drops out of this file on the next run.
+- **`security_issue_affects_master_only.json`** lists the tickets that are assumed to affect every release only because `Master` is their only affects version. For each ticket it gives the severity group, the affects versions and the linked LSV keys. Use it to check these tickets by hand. If a ticket only affected the latest release, add its real affects versions or fix versions in Jira, or in `EXTRA_AFFECTS_VERSIONS` or `EXTRA_FIX_VERSIONS` in `security_issue_fix_versions.py`. It then drops out of this file on the next run.
 - **`security_issue_affects_version_gaps.json`** lists tickets whose affects versions are probably incomplete. A ticket is listed when:
   - its affects versions include at least one 7.4 or quarterly version;
   - and they skip one or more product lines in the expected range. The range ends at the newest 7.4 or quarterly line in its affects or fix versions. It starts at 7.4 if the affects versions also include a 6.2, 7.0, 7.1, 7.2 or 7.3 version, and otherwise at the oldest 7.4 or quarterly line in them.
@@ -180,9 +180,9 @@ When a ticket affects the target, it's written under its severity group, with it
   - `missing_lines`, the skipped lines;
   - `unfixed_missing_lines`, the skipped lines that also have no fix. The releases on these lines are currently reported as *not affected*, so they change the output.
 
-  Tickets with `unfixed_missing_lines` are listed first. Lines newer than the newest one mentioned aren't checked, because the fix may have reached master before those lines branched. To correct a ticket, add the missing lines to `security_issue_extra_affects_versions.json`. The values in `missing_lines` can be copied as they are, and the ticket drops out of the file on the next run.
+  Tickets with `unfixed_missing_lines` are listed first. Lines newer than the newest one mentioned aren't checked, because the fix may have reached master before those lines branched. To correct a ticket, add the missing lines to `EXTRA_AFFECTS_VERSIONS`. The values in `missing_lines` can be copied as they are, and the ticket drops out of the file on the next run.
 - **`security_issue_lsv_tickets.json`** lists the evaluated tickets linked to each LSV.
-- **`security_issue_ticket_fix_versions.json`** lists the fix versions of each ticket linked to an LSV on every release line, including overrides from `security_issue_extra_fix_versions.json`. `lsv_checker.py` uses this file so that a release line with no fix can point to the release on another line that fixes it, since `security_issue_fix_versions.ndjson` only lists the fix versions on each release's own line.
+- **`security_issue_ticket_fix_versions.json`** lists the fix versions of each ticket linked to an LSV on every release line, including overrides from `EXTRA_FIX_VERSIONS`. `lsv_checker.py` uses this file so that a release line with no fix can point to the release on another line that fixes it, since `security_issue_fix_versions.ndjson` only lists the fix versions on each release's own line.
 - **`security_issue_lsv_resolving_tickets.json`** lists, for each LSV with more than one ticket, the ticket that resolves the LSV on its own. Usually the other tickets are follow-ups that were fixed later. `lsv_checker.py` uses this file. A ticket resolves the LSV when:
   - the LSV has its own fix versions (`customfield_10978`). Only the release lines of those fix versions are checked, and other lines are ignored;
   - on each of those lines, the ticket is fixed in the LSV's fix version or in an earlier release. A 7.4.13 update counts as a fix in the first release of every quarterly line based on that update or a later one. For example, `7.4.13-u52` counts as a fix in `2024.q1.1`, because 2024.q1 is based on `7.4.13-u112`.
@@ -196,6 +196,11 @@ When a ticket affects the target, it's written under its severity group, with it
   Each entry also gives `fix_versions`, the releases where the LSV stops being affected:
   - on the release lines the LSV has fix versions on, the LSV's own fix versions;
   - on any other line, the resolving ticket's own recorded fix version. For example, LPE-19127 resolves LSV-2089 in `7.4.13-u155`, although LSV-2089 only records `2026.q3.10`. When several tickets are listed, a line is only included if all of them have a fix on it, and the latest of their fixes is used.
+- **`security_issue_lsv_dev_tickets_without_lpe.json`** lists the LPS, LPSA, LPD and COMMERCE tickets that are linked directly to an LSV but aren't linked to any LPE. When an LSV has a path to an LPE, only the LPEs are evaluated, so fixes recorded only on these tickets are left out. The file is keyed by LSV, sorted by number, and then by ticket. For each ticket, it gives:
+  - `fix_versions`, its own fix versions;
+  - `missing_fix_versions`, the fix versions on release lines that none of the LSV's evaluated tickets fix. A 7.4.13 update counts as a fix in the quarterly lines based on it.
+
+  For example, LPD-45630 is the only ticket of LSV-1458 fixed in `2024.Q4.6`, so LSV-1458's entry for LPD-45630 lists `2024.q4.6` as missing. Usually `missing_fix_versions` is empty, because the ticket is the master fix or its fixes were backported through the LSV's LPEs. To correct an LSV, add the missing fix versions to one of its LPEs in `EXTRA_FIX_VERSIONS` (such as `'LPE-18219': ['2024.q4.6']`).
 - **Debug mode:** `python security_issue_fix_versions.py <TICKET>` writes `security_issue_fix_versions.debug.json` instead. It contains the group and applicable fixes of that one ticket for every release it affects.
 
 ## Troubleshooting a missing ticket

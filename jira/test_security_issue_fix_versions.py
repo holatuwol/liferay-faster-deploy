@@ -548,6 +548,40 @@ class TestSecurityIssueFixVersions(unittest.TestCase):
 
         self.assertEqual(security_issue_fix_versions.get_insufficient_tickets('LPE-18800', ['LPE-18843'], {}), ['LPE-18843'])
 
+    def test_dev_tickets_without_lpe(self):
+        def issue(linked_keys, fix_versions=()):
+            return {
+                'issuelinks': [{'type': {'name': 'Relationship'}, 'outwardIssue': {'key': key}} for key in linked_keys],
+                'fixVersions': [{'name': name} for name in fix_versions],
+            }
+
+        # LSV-1458: LPD-45630 has no LPE and is the only ticket fixed on 2024.Q4,
+        # while LPD-53184's LPE-18219 fixes 2024.Q1 and 2025.Q1
+
+        issues = {
+            'LSV-1458': issue(['LPD-45630', 'LPD-53184']),
+            'LPD-45630': issue(['LSV-1458'], ['2024.Q4.6', '2025.Q1.0', 'Master']),
+            'LPD-53184': issue(['LSV-1458', 'LPE-18219'], ['2024.Q1.17', '2025.Q1.9']),
+        }
+
+        precomputed = {'LPE-18219': {'fix_versions': {'2024.q1.17', '2025.q1.9'}}}
+        lsv_tickets = {'LSV-1458': ['LPE-18219']}
+
+        report = security_issue_fix_versions.get_dev_tickets_without_lpe(
+            precomputed, {'LSV-1458': issues['LSV-1458']}, lsv_tickets, issues)
+
+        # The LPD with an LPE is left out, and of the LPD's fix versions, only
+        # the one on a line that the LPE doesn't fix is missing
+
+        self.assertEqual(report, {
+            'LSV-1458': {
+                'LPD-45630': {
+                    'fix_versions': ['2024.q4.6', '2025.q1.0'],
+                    'missing_fix_versions': ['2024.q4.6'],
+                },
+            },
+        })
+
     def test_duplicate_tickets_prefer_recorded_74_fix(self):
         # One duplicate records u145, and the other only has the u147 baseline
         # inferred from 2026.q1.0, so the recorded u145 is kept
@@ -639,8 +673,6 @@ class TestSecurityIssueFixVersions(unittest.TestCase):
                 return original_open(file, *args, **kwargs)
             if 'LPE.json' in str(file):
                 return mock_open(read_data=json.dumps(lpe_data).decode('utf-8'))()
-            if 'security_issue_duplicate_tickets.json' in str(file):
-                return mock_open(read_data='[["LPE-99997", "LPE-99998"]]')()
             return mock_open(read_data='{}')()
 
         original_exists = os.path.exists
@@ -650,7 +682,8 @@ class TestSecurityIssueFixVersions(unittest.TestCase):
             return original_exists(path)
 
         with patch('builtins.open', side_effect=mock_open_impl), \
-             patch('os.path.exists', side_effect=mock_exists):
+             patch('os.path.exists', side_effect=mock_exists), \
+             patch.object(security_issue_fix_versions, 'DUPLICATE_TICKETS', [['LPE-99997', 'LPE-99998']]):
             security_issue_fix_versions._PRECOMPUTED_DATA = None
             data = security_issue_fix_versions.get_precomputed_data()
 
