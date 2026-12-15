@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           Patcher Read-Only Views Links
 // @namespace      holatuwol
-// @version        12.8
+// @version        12.9
 // @updateURL      https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @downloadURL    https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/patcher.user.js
 // @match          https://patcher.liferay.com/group/guest/patching
@@ -2822,6 +2822,81 @@ function addEngineerComments() {
     xhr1.setRequestHeader('Pragma', 'no-cache');
     xhr1.send(null);
 }
+/**
+ * Tokens that a build must include for the project versions (baselines)
+ * whose quarterly release falls within the given range, inclusive. The
+ * range bounds are given as year * 10 + quarter.
+ */
+var requiredBuildTokens = [
+    {
+        token: 'LPD-121430',
+        minQuarter: 2023 * 10 + 4,
+        maxQuarter: 2026 * 10 + 4
+    }
+];
+/**
+ * Returns the quarterly release of the given project version name as
+ * year * 10 + quarter (for example 2024.q1.3 is 20241), or -1 if it is
+ * not a quarterly release.
+ */
+function getQuarterlyReleaseNumber(projectVersionName) {
+    var match = /^(\d{4})\.q([1-4])(\.|-|$)/i.exec(projectVersionName.trim());
+    return match ? (parseInt(match[1]) * 10 + parseInt(match[2])) : -1;
+}
+/**
+ * Returns the name of the selected project version of the create build
+ * page, or an empty string if none is selected.
+ */
+function getSelectedProjectVersionName() {
+    var projectNode = querySelector('patcherProjectVersionId');
+    if (!projectNode || (projectNode.selectedIndex == -1)) {
+        return '';
+    }
+    var option = projectNode.options[projectNode.selectedIndex];
+    return option ? (option.textContent || '').trim() : '';
+}
+/**
+ * Adds any token that the selected project version requires to the build
+ * name of the create build page, if the build name does not have it yet.
+ */
+function addRequiredBuildTokens() {
+    var buildNameNode = querySelector('patcherBuildName');
+    if (!buildNameNode) {
+        return;
+    }
+    var quarter = getQuarterlyReleaseNumber(getSelectedProjectVersionName());
+    if (quarter == -1) {
+        return;
+    }
+    var tokens = buildNameNode.value.split(/\s*,\s*/g).map(it => it.trim()).filter(it => it != '');
+    var currentTokens = new Set(tokens.map(it => it.toUpperCase()));
+    var missingTokens = requiredBuildTokens.
+        filter(it => (it.minQuarter <= quarter) && (quarter <= it.maxQuarter)).
+        map(it => it.token).
+        filter(it => !currentTokens.has(it));
+    if (missingTokens.length == 0) {
+        return;
+    }
+    buildNameNode.value = tokens.concat(missingTokens).join(',');
+    buildNameNode.dispatchEvent(new Event('blur'));
+}
+/**
+ * Adds the required tokens whenever the project version of the create
+ * build page changes. The listener is on the document, since the portlet
+ * can replace the project version select with a copy of it.
+ */
+function addRequiredBuildTokensListener() {
+    if (document.location.pathname.indexOf('/builds/create') == -1) {
+        return;
+    }
+    document.addEventListener('change', function (event) {
+        var target = event.target;
+        if (target && (target.getAttribute('name') == ns + 'patcherProjectVersionId')) {
+            addRequiredBuildTokens();
+        }
+    });
+    addRequiredBuildTokens();
+}
 var pastTicketsCache = {};
 /**
  * Returns a map from the column names of the builds table (the suffix of the
@@ -3023,9 +3098,11 @@ function getFixesFromPreviousBuilds() {
         buildNameNode.addEventListener('blur', refreshPreviousBuilds);
         projectNode.addEventListener('change', refreshPreviousBuilds);
     }
+    addRequiredBuildTokensListener();
     var addButton = document.querySelector('button.btn-primary');
     if (addButton) {
         addButton.onclick = function () {
+            addRequiredBuildTokens();
             var ticketCountElement = document.getElementById('osb-patcher-missing-ticket-count');
             if (!ticketCountElement) {
                 return true;
