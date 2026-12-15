@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           GitHub Link to LPS Tickets
 // @namespace      holatuwol
-// @version        2.3
+// @version        2.4
 // @updateURL      https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/github_link_jira.user.js
 // @downloadURL    https://raw.githubusercontent.com/holatuwol/liferay-faster-deploy/master/userscripts/github_link_jira.user.js
 // @match          https://github.com/LiferayCloud/*
@@ -39,6 +39,7 @@ var projects = {
   'BPR': 'liferay.atlassian.net',
   'CLDSVCS': 'liferay.atlassian.net',
   'COMMERCE': 'liferay.atlassian.net',
+  'LCD': 'liferay.atlassian.net',
   'LCP': 'services.liferay.com',
   'LPD': 'liferay.atlassian.net',
   'LPP': 'liferay.atlassian.net',
@@ -110,9 +111,12 @@ function replaceLinks(links) {
   }
 }
 
+var ignoredSelector = 'a[href*="/browse/"],script,style,textarea,[contenteditable]';
+
 function addJiraLink(element, debug) {
-  if (element.nodeType == Node.TEXT_NODE) {
-    var newHTML = element.textContent;
+  if (element.nodeType == Node.TEXT_NODE && /[A-Z]-[0-9]/.test(element.textContent)) {
+    var oldHTML = element.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    var newHTML = oldHTML;
 
     var projectKeys = Object.keys(projects);
 
@@ -126,26 +130,27 @@ function addJiraLink(element, debug) {
       newHTML = newHTML.replace(new RegExp("^(https:\/\/" + projectDomain + "\/browse\/)(" + projectKey + "-[0-9]+)", "g"), '<a href="$1$2" target="_blank" data-link-replaced="true">$1$2</a>');
     }
 
-    if (element.textContent != newHTML) {
+    if (oldHTML != newHTML) {
       var newElement = document.createElement('span');
       newElement.setAttribute('data-link-replaced', 'true');
       newElement.innerHTML = newHTML;
-      element.parentNode.replaceChild(newElement, element);
+
+      // Keep the original node, because React breaks if the nodes it created are removed.
+
+      newElement.originalNode = element;
+      element.textContent = '';
+      element.after(newElement);
     }
   }
-  else if (element.tagName != 'A') {
+  else if (element.originalNode && (element.originalNode.textContent || element.originalNode.nextSibling != element)) {
+
+    // GitHub changed or removed the original text, so our copy is outdated.
+
+    element.remove();
+  }
+  else if (element.nodeType == Node.ELEMENT_NODE && /[A-Z]-[0-9]/.test(element.textContent) && !element.matches(ignoredSelector)) {
     for (var i = 0; i < element.childNodes.length; i++) {
       addJiraLink(element.childNodes[i]);
-    }
-  }
-}
-
-function addJiraLinks(elements) {
-  for (var i = 0; i < elements.length; i++) {
-    elements[i].setAttribute('data-link-replaced', 'true');
-
-    if (elements[i].contentEditable != 'true') {
-      addJiraLink(elements[i]);
     }
   }
 }
@@ -160,10 +165,15 @@ function checkCurrentURL() {
 
   replaceLinks(document.querySelectorAll(selectorString));
 
-  selector = ['.js-issue-title','p.commit-title','.comment-body'];
-  selectorString = selector.map(x => x + ':not([data-link-replaced="true"])').join(',');
-
-  addJiraLinks(document.querySelectorAll(selectorString));
+  addJiraLink(document.body);
 }
+
+// A ticket may be inside of another link, such as a pull request title. Only open the ticket.
+
+window.addEventListener('click', event => {
+  if (event.target.closest('a[data-link-replaced][href*="/browse/"]')) {
+    event.stopPropagation();
+  }
+}, true);
 
 setInterval(checkCurrentURL, 1000);
