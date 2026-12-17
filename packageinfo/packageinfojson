@@ -30,6 +30,16 @@ if [ ! -f "${JSLIBRARY_JSON}" ]; then
 	cd -
 fi
 
+# The packageinfo checksums and versions read from published artifacts never
+# change, so restore them rather than reading every artifact again
+
+if [ ! -f "${PACKAGEINFO_ARTIFACT_CACHE}" ]; then
+	echo "Restoring ${PACKAGEINFO_ARTIFACT_CACHE} from backup"
+	cd $(dirname "${PACKAGEINFO_ARTIFACT_CACHE}")
+	s3download $(basename "${PACKAGEINFO_ARTIFACT_CACHE}") || echo "Unable to restore ${PACKAGEINFO_ARTIFACT_CACHE}, so it will be rebuilt"
+	cd -
+fi
+
 restore_backup() {
 	if [ -d ${folder}.x/metadata ]; then
 		return
@@ -161,6 +171,12 @@ upload_json() {
 	for file in dxppackages dxpmodules dxpschemas dxpjslibrary; do
 		s3upload ${file}.json
 	done
+
+	if [ -f "${PACKAGEINFO_ARTIFACT_CACHE}" ]; then
+		pushd $(dirname "${PACKAGEINFO_ARTIFACT_CACHE}") > /dev/null
+		s3upload $(basename "${PACKAGEINFO_ARTIFACT_CACHE}")
+		popd > /dev/null
+	fi
 
 	upload_html
 

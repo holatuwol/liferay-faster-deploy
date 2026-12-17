@@ -54,7 +54,7 @@ bundleinfo() {
 
 				GIT_ID=$(grep -F 'artifact.git.id' modules/.releng/${folder}.properties | cut -d'=' -f 2)
 
-				if has_commit ${GIT_ID} && [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/ | grep '/packageinfo$')" ]; then
+				if has_packageinfo_changes "${RELENG_PATH}" "${GIT_ID}" ${folder}/src/; then
 					BUNDLE_VERSION='release.dxp.api'
 				fi
 			else
@@ -134,7 +134,7 @@ bundleinfo() {
 
 			GIT_ID=$(grep -F 'artifact.git.id' ${RELENG_PATH} | cut -d'=' -f 2)
 
-			if has_commit ${GIT_ID} && [ "" != "$(git diff --name-only ${GIT_ID}..HEAD -- ${folder}/src/main/resources/ | grep '/packageinfo$')" ]; then
+			if has_packageinfo_changes "${RELENG_PATH}" "${GIT_ID}" ${folder}/src/main/resources/; then
 				BUNDLE_VERSION='release.dxp.api'
 			fi
 		elif [ -f $folder/bnd.bnd ]; then
@@ -222,7 +222,7 @@ checkfile() {
 	git checkout $1
 
 	mkdir -p ${GIT_ROOT}/.redeploy
-	fetch_releng_commits $1
+	check_published_packageinfo $1
 	touch ${GIT_ROOT}/.redeploy/$1
 	${SCRIPT_FOLDER}/../sourcetrie
 }
@@ -607,11 +607,44 @@ tag_repository() {
 	fi
 }
 
+# Each artifact in modules/.releng records the commit it was built from
+# (artifact.git.id). bundleinfo reports release.dxp.api for a module whose
+# packageinfo files changed since then. Rather than fetching every one of those
+# commits, compare the packageinfo files with those in the published artifact
+# (see relengpackageinfo.py, which caches what it reads in
+# PACKAGEINFO_ARTIFACT_CACHE), and only fetch the commits of the artifacts that
+# could not be compared that way.
+
+PACKAGEINFO_ARTIFACT_CACHE="${PACKAGEINFO_ARTIFACT_CACHE:-${SCRIPT_FOLDER}/relengpackageinfo.json}"
+
+check_published_packageinfo() {
+	git ls-files modules/.releng | \
+		python ${SCRIPT_FOLDER}/relengpackageinfo.py "${PACKAGEINFO_ARTIFACT_CACHE}" > ${GIT_ROOT}/.redeploy/releng_packageinfo.txt
+
+	fetch_releng_commits $1
+}
+
+has_packageinfo_changes() {
+	local RELENG_STATUS=$(awk -v path="${1}" '$1 == path { print $2 }' ${GIT_ROOT}/.redeploy/releng_packageinfo.txt 2> /dev/null)
+
+	if [ "changed" == "${RELENG_STATUS}" ]; then
+		return 0
+	fi
+
+	if [ "unchanged" == "${RELENG_STATUS}" ]; then
+		return 1
+	fi
+
+	has_commit ${2} && [ "" != "$(git diff --name-only ${2}..HEAD -- ${3} | grep '/packageinfo$')" ]
+}
+
 fetch_releng_commits() {
 	local REPOSITORY_URL=git@github.com:liferay/$(tag_repository $1).git
 
 	(
-		git ls-files modules/.releng | grep '\.properties$' | xargs grep -h '^artifact.git.id=' | cut -d'=' -f 2
+		awk '$2 == "unknown" { print $3 }' ${GIT_ROOT}/.redeploy/releng_packageinfo.txt
+
+		# bundleinfo reads artifact.properties files from git-commit-portal
 
 		if [ -f git-commit-portal ]; then
 			cat git-commit-portal
