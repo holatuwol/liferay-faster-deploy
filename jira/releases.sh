@@ -66,8 +66,46 @@ fi
 
 popd > /dev/null
 
+# jira.py caches each issue's changelog in releases.production.changelog/, which
+# is backed up to S3 as a single private archive (uploaded without the
+# public-read ACL, so only the bucket owner can read it). The archive is built
+# deterministically (sorted names and fixed metadata), so it is only uploaded
+# when its hash differs from the one recorded at its last upload.
+
+CHANGELOG_FOLDER=releases.production.changelog
+CHANGELOG_ARCHIVE=releases.production.changelog.tar.gz
+CHANGELOG_ARCHIVE_URL="s3://${S3_BUCKET}/private/${CHANGELOG_ARCHIVE}"
+
+# Restore the changelog folder from the archive if it is missing (such as on a
+# fresh clone)
+
+if [ ! -d ${CHANGELOG_FOLDER} ]; then
+	if aws s3 --profile ${AWS_PROFILE} cp "${CHANGELOG_ARCHIVE_URL}" ${CHANGELOG_ARCHIVE}; then
+		tar -xzf ${CHANGELOG_ARCHIVE}
+		sha256sum ${CHANGELOG_ARCHIVE} > ${CHANGELOG_ARCHIVE}.sha256
+	fi
+
+	rm -f ${CHANGELOG_ARCHIVE}
+fi
+
 if [ "update" == "${1}" ]; then
+	# jira.py does not create the changelog folder itself
+
+	mkdir -p ${CHANGELOG_FOLDER}
+
 	python releases.py
+
+	# Back up the changelog folder if it changed since its last upload
+
+	tar --sort=name --mtime='1970-01-01 00:00:00 UTC' --owner=0 --group=0 --numeric-owner --mode='a+rX,go-w' -cf - ${CHANGELOG_FOLDER} | gzip -n > ${CHANGELOG_ARCHIVE}
+
+	if [ ! -f ${CHANGELOG_ARCHIVE}.sha256 ] || ! sha256sum --status -c ${CHANGELOG_ARCHIVE}.sha256; then
+		if aws s3 --profile ${AWS_PROFILE} cp ${CHANGELOG_ARCHIVE} "${CHANGELOG_ARCHIVE_URL}"; then
+			sha256sum ${CHANGELOG_ARCHIVE} > ${CHANGELOG_ARCHIVE}.sha256
+		fi
+	fi
+
+	rm ${CHANGELOG_ARCHIVE}
 
 	pushd releases.production > /dev/null
 
