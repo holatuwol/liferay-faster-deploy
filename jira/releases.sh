@@ -5,6 +5,20 @@ source ${SCRIPT_FOLDER}/../bin/activate
 
 cd "${SCRIPT_FOLDER}"
 
+# If a .op_token file exists next to this script, load the 1Password service
+# account settings from it (so that the script can run headless, such as from a
+# cronjob, without relying on a shell profile). It is sourced as a shell file
+# and every variable it sets is exported, so it should look like this:
+#
+# OP_SERVICE_ACCOUNT_TOKEN=ops_...
+# OP_SERVICE_ACCOUNT_VAULT=<vault name or id>
+
+if [ -f .op_token ]; then
+	set -a
+	source .op_token
+	set +a
+fi
+
 if [ "" == "${AWS_PROFILE}" ]; then
 	AWS_PROFILE='default'
 fi
@@ -52,45 +66,47 @@ fi
 
 popd > /dev/null
 
-python releases.py
+if [ "update" == "${1}" ]; then
+	python releases.py
 
-pushd releases.production > /dev/null
+	pushd releases.production > /dev/null
 
-# Remove hashes of local files that no longer exist
+	# Remove hashes of local files that no longer exist
 
-for file in *.json.gz.sha256; do
-	if [ ! -f "${file%.sha256}" ]; then
-		rm ${file}
-	fi
-done
+	for file in *.json.gz.sha256; do
+		if [ ! -f "${file%.sha256}" ]; then
+			rm ${file}
+		fi
+	done
 
-# Upload files that are new or whose hash changed since their last upload
+	# Upload files that are new or whose hash changed since their last upload
 
-for file in *.json.gz; do
-	if [ -f ${file}.sha256 ] && sha256sum --status -c ${file}.sha256; then
-		continue
-	fi
+	for file in *.json.gz; do
+		if [ -f ${file}.sha256 ] && sha256sum --status -c ${file}.sha256; then
+			continue
+		fi
 
-	if aws s3 --profile ${AWS_PROFILE} cp ${file} "s3://${S3_BUCKET}/releases/${file%.gz}" --acl public-read --metadata-directive REPLACE --content-encoding gzip; then
-		sha256sum ${file} > ${file}.sha256
-	fi
-done
+		if aws s3 --profile ${AWS_PROFILE} cp ${file} "s3://${S3_BUCKET}/releases/${file%.gz}" --acl public-read --metadata-directive REPLACE --content-encoding gzip; then
+			sha256sum ${file} > ${file}.sha256
+		fi
+	done
 
-popd > /dev/null
+	popd > /dev/null
 
-gzip -c releases.production.json > releases.json.gz
-aws s3 cp --profile ${AWS_PROFILE} releases.json.gz "s3://${S3_BUCKET}/releases.json" --acl public-read --metadata-directive REPLACE --content-encoding gzip
-rm releases.json.gz
+	gzip -c releases.production.json > releases.json.gz
+	aws s3 cp --profile ${AWS_PROFILE} releases.json.gz "s3://${S3_BUCKET}/releases.json" --acl public-read --metadata-directive REPLACE --content-encoding gzip
+	rm releases.json.gz
 
-gzip -c releases.production.names.json > releases.names.json.gz
-aws s3 cp --profile ${AWS_PROFILE} releases.names.json.gz "s3://${S3_BUCKET}/releases.names.json" --acl public-read --metadata-directive REPLACE --content-encoding gzip
-rm releases.names.json.gz
+	gzip -c releases.production.names.json > releases.names.json.gz
+	aws s3 cp --profile ${AWS_PROFILE} releases.names.json.gz "s3://${S3_BUCKET}/releases.names.json" --acl public-read --metadata-directive REPLACE --content-encoding gzip
+	rm releases.names.json.gz
 
-JS_MODIFIED=$(date -r releases.js '+%s')
-sed -i '/<script src="releases.js/s@"releases.js.*"@"releases.js?t='${JS_MODIFIED}'"@g' releases.html
+	JS_MODIFIED=$(date -r releases.js '+%s')
+	sed -i '/<script src="releases.js/s@"releases.js.*"@"releases.js?t='${JS_MODIFIED}'"@g' releases.html
 
-for file in releases.html releases.js; do
-  gzip -c ${file} > ${file}.gz
-  aws s3 --profile ${AWS_PROFILE} cp ${file}.gz "s3://${S3_BUCKET}/${file}" --acl public-read --metadata-directive REPLACE --content-encoding gzip
-  rm ${file}.gz
-done
+	for file in releases.html releases.js; do
+	gzip -c ${file} > ${file}.gz
+	aws s3 --profile ${AWS_PROFILE} cp ${file}.gz "s3://${S3_BUCKET}/${file}" --acl public-read --metadata-directive REPLACE --content-encoding gzip
+	rm ${file}.gz
+	done
+fi

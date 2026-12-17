@@ -6,3 +6,4 @@ __pycache__
 bin
 lib
 lib64
+.op_token
